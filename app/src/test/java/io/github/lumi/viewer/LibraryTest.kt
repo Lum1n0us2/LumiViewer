@@ -6,10 +6,14 @@ import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document as Column
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -78,6 +82,57 @@ class LibraryTest {
             provider.queries.last())
     }
 
+    @Test fun coverScanKeepsFourNaturalFirstImagesFromOneDirectChildrenQuery() {
+        library.connect(root)
+        provider.queries.clear()
+        val folder = DocumentsContract.buildDocumentUriUsingTree(root, "nested+id")
+        provider.children = Children().apply {
+            addRow(arrayOf("hidden", ".cover.jpg", "image/jpeg", null, 10L))
+            addRow(arrayOf("deeper", "0.jpg", Column.MIME_TYPE_DIR, null, null))
+            addRow(arrayOf("other", "0.pdf", "application/pdf", null, 23L))
+            addRow(arrayOf("late", "20.webp", "image/webp", null, 42L))
+            addRow(arrayOf("ten", "10.gif", "image/gif", null, 18L))
+            addRow(arrayOf("later", "100.png", "image/png", null, 44L))
+            addRow(arrayOf("three", "3.JPEG", "image/jpeg", null, 12L))
+            addRow(arrayOf("two", "2.jpg", "image/jpeg", null, 9L))
+            addRow(arrayOf("first/+id", "1", "image/png", 90L, 16L))
+        }
+        val signal = CancellationSignal()
+        val images = library.coverImages(folder, signal)
+        assertSame(signal, provider.querySignal)
+        assertEquals(listOf(DocumentsContract.buildChildDocumentsUriUsingTree(root, "nested+id")),
+            provider.queries)
+        assertEquals(listOf("1", "2.jpg", "3.JPEG", "10.gif"), images.map { it.name })
+        assertEquals(LibraryEntry(DocumentsContract.buildDocumentUriUsingTree(root, "first/+id"),
+            "1", false, 16L, 90L, "png"), images.first())
+    }
+
+    @Test fun coverScanRequiresAnActiveGrantAndSkipsCancelledRequests() {
+        library.connect(root)
+        provider.queries.clear()
+        val cancelled = CancellationSignal().apply { cancel() }
+        assertThrows(OperationCanceledException::class.java) { library.coverImages(root, cancelled) }
+        app.contentResolver.releasePersistableUriPermission(root, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        assertThrows(OpenError::class.java) { library.coverImages(root, CancellationSignal()) }
+        assertTrue(provider.queries.isEmpty())
+    }
+
+    @Test fun cancellingDuringTheCoverScanClosesTheCursorWithoutVisitingRemainingRows() {
+        library.connect(root)
+        val signal = CancellationSignal()
+        val rows = object : Children() {
+            override fun onMove(oldPosition: Int, newPosition: Int): Boolean {
+                if (newPosition == 1) signal.cancel()
+                check(newPosition < 2)
+                return true
+            }
+        }
+        repeat(10) { rows.addRow(arrayOf("id$it", "$it.jpg", "image/jpeg", null, 33L)) }
+        provider.children = rows
+        assertThrows(OperationCanceledException::class.java) { library.coverImages(root, signal) }
+        assertTrue(rows.isClosed)
+    }
+
     @Test fun disconnectMatchesTreeAndAuthorityExactly() {
         val sibling = DocumentsContract.buildTreeDocumentUri(authority, "volume:A/10")
         val other = DocumentsContract.buildTreeDocumentUri("other", "volume:A/1")
@@ -106,11 +161,24 @@ class LibraryTest {
         assertTrue(library.list(root).isNotEmpty())
     }
 
+    private open class Children : MatrixCursor(arrayOf(
+        Column.COLUMN_DOCUMENT_ID, Column.COLUMN_DISPLAY_NAME, Column.COLUMN_MIME_TYPE,
+        Column.COLUMN_LAST_MODIFIED, Column.COLUMN_SIZE
+    ))
+
     private class Provider : ContentProvider() {
         var denied = false
+        var children: Children? = null
+        var querySignal: CancellationSignal? = null
         val queries = mutableListOf<Uri>()
         override fun onCreate() = true
         override fun getType(uri: Uri): String = error("No per-file queries")
+        override fun query(uri: Uri, projection: Array<out String>?, queryArgs: Bundle?,
+            cancellationSignal: CancellationSignal?): MatrixCursor {
+            querySignal = cancellationSignal
+            return query(uri, projection, null, null, null)
+        }
+
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
             selectionArgs: Array<out String>?, sortOrder: String?): MatrixCursor {
             if (denied) throw SecurityException()
@@ -120,10 +188,7 @@ class LibraryTest {
                     addRow(arrayOf(Column.MIME_TYPE_DIR, "서재"))
                 }
             }
-            return MatrixCursor(arrayOf(
-                Column.COLUMN_DOCUMENT_ID, Column.COLUMN_DISPLAY_NAME, Column.COLUMN_MIME_TYPE,
-                Column.COLUMN_LAST_MODIFIED, Column.COLUMN_SIZE
-            )).apply {
+            return children ?: Children().apply {
                 if (DocumentsContract.getDocumentId(uri) != "nested+id") {
                     addRow(arrayOf("a", "10.txt", "text/plain", 100L, 22L))
                     addRow(arrayOf("b", "2.JPEG", "image/jpeg", 90L, 33L))

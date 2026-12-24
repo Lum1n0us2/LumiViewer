@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
 import android.database.Cursor
 import android.net.Uri
+import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document as Column
 
@@ -64,7 +65,27 @@ internal class Library(private val context: Context) {
         }
     }
 
-    fun list(folder: Uri): List<LibraryEntry> = withAccess {
+    fun list(folder: Uri): List<LibraryEntry> {
+        val entries = mutableListOf<LibraryEntry>()
+        forEachChild(folder) { entries.add(it) }
+        return sortedEntries(entries, newest = false)
+    }
+
+    fun coverImages(folder: Uri, signal: CancellationSignal): List<LibraryEntry> {
+        val candidates = CoverCandidates()
+        forEachChild(folder, signal, accept = { name, format, directory ->
+            !directory && candidates.accepts(name, format)
+        }) { candidates.add(it) }
+        return candidates.images
+    }
+
+    private inline fun forEachChild(
+        folder: Uri,
+        signal: CancellationSignal? = null,
+        accept: (String, String?, Boolean) -> Boolean = { _, _, _ -> true },
+        visit: (LibraryEntry) -> Unit
+    ): Unit = withAccess {
+        signal?.throwIfCanceled()
         if (!folder.isTree() || resolver.persistedUriPermissions.none {
                 it.isReadPermission && folder.inTree(it.uri) && saved.contains(it.uri.toString())
             }) denied()
@@ -75,28 +96,29 @@ internal class Library(private val context: Context) {
             Column.COLUMN_DOCUMENT_ID, Column.COLUMN_DISPLAY_NAME, Column.COLUMN_MIME_TYPE,
             Column.COLUMN_SIZE, Column.COLUMN_LAST_MODIFIED
         )
-        val entries = mutableListOf<LibraryEntry>()
-        resolver.query(children, projection, null, null)?.use { cursor ->
+        resolver.query(children, projection, null, signal)?.use { cursor ->
             if (cursor.extras.containsKey(DocumentsContract.EXTRA_ERROR)) denied()
             val docId = cursor.getColumnIndexOrThrow(Column.COLUMN_DOCUMENT_ID)
             val label = cursor.getColumnIndexOrThrow(Column.COLUMN_DISPLAY_NAME)
             val type = cursor.getColumnIndexOrThrow(Column.COLUMN_MIME_TYPE)
             val size = cursor.getColumnIndex(Column.COLUMN_SIZE)
             val modified = cursor.getColumnIndex(Column.COLUMN_LAST_MODIFIED)
-            while (cursor.moveToNext()) {
+            while (true) {
+                signal?.throwIfCanceled()
+                if (!cursor.moveToNext()) break
                 val childId = cursor.getString(docId) ?: continue
                 val name = cursor.getString(label)?.takeIf { it.isNotBlank() } ?: continue
                 val mime = cursor.getString(type)
                 val directory = mime == Column.MIME_TYPE_DIR
                 val format = if (directory) null else Document.formatFor(name, mime) ?: continue
+                if (!accept(name, format, directory)) continue
                 val uri = DocumentsContract.buildDocumentUriUsingTree(folder, childId)
-                entries += LibraryEntry(
+                visit(LibraryEntry(
                     uri, name, directory, if (directory) null else cursor.number(size),
                     cursor.number(modified), format
-                )
+                ))
             }
         } ?: denied()
-        sortedEntries(entries, newest = false)
     }
 
     private fun Cursor.text(key: String) = getString(getColumnIndexOrThrow(key))

@@ -3,10 +3,12 @@ package io.github.lumi.viewer
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Environment
 import android.os.storage.StorageManager
 import java.io.File
 import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 
 internal object SharedStorage {
@@ -19,6 +21,11 @@ internal object SharedStorage {
 
     fun list(context: Context, folder: Uri): List<LibraryEntry> = checked {
         mount(context, folder).list(folder)
+    }
+
+    fun coverImages(context: Context, folder: Uri, signal: CancellationSignal): List<LibraryEntry> = checked {
+        signal.throwIfCanceled()
+        mount(context, folder).coverImages(folder, signal)
     }
 
     fun file(context: Context, uri: Uri): File = checked {
@@ -74,6 +81,31 @@ internal object SharedStorage {
             return sortedEntries(entries, newest = false)
         }
 
+        fun coverImages(uri: Uri, signal: CancellationSignal): List<LibraryEntry> {
+            signal.throwIfCanceled()
+            val folder = resolve(uri)
+            if (uri.pathSegments.any { it.startsWith('.') }) return emptyList()
+            if (!folder.isDirectory) denied()
+            val candidates = CoverCandidates()
+            Files.newDirectoryStream(folder.toPath()).use { stream ->
+                for (path in stream) {
+                    signal.throwIfCanceled()
+                    val name = path.fileName.toString()
+                    val format = Document.formatFor(name, null)
+                    if (!candidates.accepts(name, format)) continue
+                    if (child(folder, name)?.isFile != true) continue
+                    val image = uri.buildUpon().appendPath(name).build()
+                    candidates.add(LibraryEntry(image, name, false, format = format))
+                }
+            }
+            signal.throwIfCanceled()
+            return candidates.images.mapNotNull { image ->
+                signal.throwIfCanceled()
+                val file = child(folder, image.name) ?: return@mapNotNull null
+                if (file.isFile) image.copy(size = file.length()) else null
+            }
+        }
+
         fun file(uri: Uri): File {
             val file = resolve(uri)
             if (!file.isFile || Document.formatFor(file.name, null) == null) denied()
@@ -110,6 +142,8 @@ internal object SharedStorage {
     private inline fun <T> checked(block: () -> T): T = try {
         block()
     } catch (_: IOException) {
+        denied()
+    } catch (_: DirectoryIteratorException) {
         denied()
     } catch (_: SecurityException) {
         denied()

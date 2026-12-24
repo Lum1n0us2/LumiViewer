@@ -36,7 +36,7 @@ open class BrowserActivity : LumiActivity() {
     private var access: Boolean? = null
     private var restoredPath: String? = null
     private val library by lazy { Library(applicationContext) }
-    private val files by lazy { BrowserAdapter(this) }
+    private val files by lazy { BrowserAdapter(this, library) }
     private val path = mutableListOf<LibraryEntry>()
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -193,6 +193,7 @@ open class BrowserActivity : LumiActivity() {
             searching(false)
             path.clear()
             entries = emptyList()
+            files.clearPreviews()
             files.submit(emptyList(), grid, false)
             for (view in listOf(listing, options, searchButton, layoutButton, connectButton, hint)) {
                 view.visibility = GONE
@@ -269,6 +270,7 @@ open class BrowserActivity : LumiActivity() {
 
     private fun reload() {
         ready = false
+        files.clearPreviews()
         searching(false)
         if (linked) settings.edit().putString("browserPath", encodedPath()).apply()
         updatePath()
@@ -337,7 +339,7 @@ open class BrowserActivity : LumiActivity() {
         sortButton.text = if (newest) dateSort else nameSort
         sortButton.contentDescription = getString(R.string.sort_action, sortButton.text, if (newest) nameSort else dateSort)
 
-        listing.columnWidth = dp(112)
+        listing.columnWidth = dp(100)
         listing.numColumns = if (grid) GridView.AUTO_FIT else 1
         files.submit(shown, grid, roots)
         listing.setSelection(initial.coerceAtLeast(0))

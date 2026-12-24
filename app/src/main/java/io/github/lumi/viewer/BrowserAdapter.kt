@@ -18,6 +18,7 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.BaseAdapter
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import java.util.Date
@@ -26,18 +27,21 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-internal class BrowserAdapter(private val context: Context) : BaseAdapter() {
+internal class BrowserAdapter(private val context: Context, private val library: Library) : BaseAdapter() {
     private var entries = emptyList<LibraryEntry>()
     private var grid = false
     private var roots = false
     private val dateFormat = DateFormat.getDateFormat(context)
-    private val edge = context.dp(56).coerceIn(64, 224)
+    private val edge = context.dp(108).coerceIn(108, 256)
     private val main = Handler(Looper.getMainLooper())
     private val workers = ThreadPoolExecutor(2, 2, 20, TimeUnit.SECONDS, ArrayBlockingQueue(128))
         .apply { allowCoreThreadTimeOut(true) }
-    private val pending = mutableMapOf<ImageView, Preview>()
-    private val cache = object : LruCache<LibraryEntry, Bitmap>(6 * 1024 * 1024) {
-        override fun sizeOf(key: LibraryEntry, value: Bitmap) = value.allocationByteCount
+    private val pending = mutableMapOf<Cell, Preview>()
+    private class Cached(val bitmap: Bitmap?)
+    private val cache = object : LruCache<LibraryEntry, Cached>(6 * 1024 * 1024) {
+        // Bound the number of cached empty folders as well as the bitmap memory.
+        override fun sizeOf(key: LibraryEntry, value: Cached) =
+            maxOf(4096, value.bitmap?.allocationByteCount ?: 0)
     }
 
     fun submit(entries: List<LibraryEntry>, grid: Boolean, roots: Boolean) {
@@ -57,33 +61,22 @@ internal class BrowserAdapter(private val context: Context) : BaseAdapter() {
         val entry = getItem(position)
         cell.title.text = entry.name
         cell.detail.text = describe(entry)
-        val icon = cell.icon
-        pending.remove(icon)?.let {
+        if (pending[cell]?.entry == entry) return cell
+        pending.remove(cell)?.let {
             workers.remove(it)
             it.signal.cancel()
         }
-        icon.scaleType = ImageView.ScaleType.FIT_CENTER
-        when {
-            entry.isFolder -> icon.setImageResource(R.drawable.browser_folder)
-            entry.format == "epub" -> icon.setImageResource(R.drawable.book)
-            entry.format == "zip" -> icon.setImageResource(R.drawable.browser_zip)
-            entry.format == "pdf" -> icon.setImageResource(R.drawable.browser_pdf)
-            entry.format in imageFormats -> {
-                icon.setImageResource(R.drawable.browser_image)
-                val bitmap = cache.get(entry)
-                if (bitmap != null) {
-                    icon.setImageBitmap(bitmap)
-                } else if (!workers.isShutdown) {
-                    val job = Preview(entry, icon)
-                    pending[icon] = job
-                    try {
-                        workers.execute(job)
-                    } catch (_: RejectedExecutionException) {
-                        pending.remove(icon)
-                    }
-                }
+        val cached = cache.get(entry)
+        cell.showIcon(entry, cached?.bitmap)
+        val previewable = if (entry.isFolder) !entry.name.startsWith('.') else entry.format in imageExtensions
+        if (previewable && cached == null && !workers.isShutdown) {
+            val job = Preview(entry, cell)
+            pending[cell] = job
+            try {
+                workers.execute(job)
+            } catch (_: RejectedExecutionException) {
+                pending.remove(cell)
             }
-            else -> icon.setImageResource(R.drawable.browser_file)
         }
         return cell
     }
@@ -97,37 +90,52 @@ internal class BrowserAdapter(private val context: Context) : BaseAdapter() {
         return listOfNotNull(type, size, date.takeUnless { grid }).joinToString(" · ")
     }
 
-    private inner class Preview(val entry: LibraryEntry, val icon: ImageView) : Runnable {
+    private inner class Preview(val entry: LibraryEntry, val cell: Cell) : Runnable {
         val signal = CancellationSignal()
 
         override fun run() {
             val bitmap = try {
-                thumbnail(entry, signal)
+                if (entry.isFolder) folderCover(entry, signal) else thumbnail(entry, signal)
             } catch (_: Exception) {
                 null
             }
+            if (signal.isCanceled) return
             main.post {
-                if (pending[icon] !== this) return@post
-                pending.remove(icon)
-                if (bitmap != null) {
-                    cache.put(entry, bitmap)
-                    icon.setImageBitmap(bitmap)
-                }
+                if (pending[cell] !== this) return@post
+                pending.remove(cell)
+                if (bitmap != null || entry.isFolder) cache.put(entry, Cached(bitmap))
+                if (bitmap != null) cell.showIcon(entry, bitmap)
             }
         }
     }
 
-    private fun thumbnail(entry: LibraryEntry, signal: CancellationSignal): Bitmap? {
+    private fun folderCover(folder: LibraryEntry, signal: CancellationSignal): Bitmap? {
+        val images = if (folder.uri.scheme == "lumi") {
+            SharedStorage.coverImages(context, folder.uri, signal)
+        } else {
+            library.coverImages(folder.uri, signal)
+        }
+        for (image in images) {
+            signal.throwIfCanceled()
+            try {
+                thumbnail(image, signal, cover = true)?.let { return it }
+            } catch (_: Exception) {
+                signal.throwIfCanceled()
+                // The first image may be damaged or have disappeared during the scan.
+            }
+        }
+        return null
+    }
+
+    private fun thumbnail(entry: LibraryEntry, signal: CancellationSignal, cover: Boolean = false): Bitmap? {
+        signal.throwIfCanceled()
         val resolver = context.contentResolver
         val local = entry.uri.scheme == "lumi"
         if (!local && Build.VERSION.SDK_INT >= 29) {
             try {
                 val bitmap = resolver.loadThumbnail(entry.uri, Size(edge, edge), signal)
-                val longest = maxOf(bitmap.width, bitmap.height)
-                if (longest <= edge) return bitmap
-                return Bitmap.createScaledBitmap(
-                    bitmap, scaled(bitmap.width, longest), scaled(bitmap.height, longest), true
-                )
+                val target = previewSize(bitmap.width, bitmap.height, cover) ?: return bitmap
+                return Bitmap.createScaledBitmap(bitmap, target.width, target.height, true)
             } catch (_: java.io.IOException) {
                 // Some document providers can open an image but offer no thumbnail.
             }
@@ -141,14 +149,18 @@ internal class BrowserAdapter(private val context: Context) : BaseAdapter() {
             val w = info.size.width
             val h = info.size.height
             require(w.toLong() * h <= 40_000_000)
-            val longest = maxOf(w, h)
-            if (longest > edge) {
-                decoder.setTargetSize(scaled(w, longest), scaled(h, longest))
-            }
+            previewSize(w, h, cover)?.let { decoder.setTargetSize(it.width, it.height) }
         }
     }
 
-    private fun scaled(side: Int, longest: Int) = (side.toLong() * edge / longest).toInt().coerceAtLeast(1)
+    private fun previewSize(width: Int, height: Int, cover: Boolean): Size? {
+        // Covers fill the tile. Keep the shorter side sharp but cap panoramic images at twice the edge.
+        val longest = maxOf(width, height)
+        val reference = if (cover) maxOf(minOf(width, height), (longest + 1) / 2) else longest
+        if (reference <= edge) return null
+        fun scaled(side: Int) = (side.toLong() * edge / reference).toInt().coerceAtLeast(1)
+        return Size(scaled(width), scaled(height))
+    }
 
     private fun cancelPreviews() {
         workers.queue.clear()
@@ -157,14 +169,25 @@ internal class BrowserAdapter(private val context: Context) : BaseAdapter() {
         main.removeCallbacksAndMessages(null)
     }
 
-    fun close() {
+    fun clearPreviews() {
         cancelPreviews()
-        workers.shutdownNow()
         cache.evictAll()
     }
 
+    fun close() {
+        clearPreviews()
+        workers.shutdownNow()
+    }
+
     private class Cell(context: Context, val grid: Boolean) : LinearLayout(context) {
-        val icon = ImageView(context)
+        private val icon = ImageView(context)
+        private val folderMark = ImageView(context).apply {
+            setImageResource(R.drawable.browser_folder)
+            setBackgroundColor(context.getColor(R.color.paper))
+            val inset = context.dp(1)
+            setPadding(inset, inset, inset, inset)
+            visibility = INVISIBLE
+        }
         val title = context.label("", if (grid) 14 else 16).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.MIDDLE
@@ -183,8 +206,12 @@ internal class BrowserAdapter(private val context: Context) : BaseAdapter() {
             minimumHeight = context.dp(if (grid) 112 else 72)
             val side = context.dp(if (grid) 4 else 8)
             setPadding(side, context.dp(8), side, context.dp(8))
-            val edge = context.dp(if (grid) 52 else 44)
-            addView(icon, edge, edge)
+            val edge = context.dp(if (grid) 96 else 48)
+            val mark = context.dp(if (grid) 24 else 18)
+            addView(FrameLayout(context).apply {
+                addView(icon, MATCH_PARENT, MATCH_PARENT)
+                addView(folderMark, FrameLayout.LayoutParams(mark, mark, Gravity.BOTTOM or Gravity.START))
+            }, if (grid) MATCH_PARENT else edge, edge)
             val text = context.column().apply {
                 full(title, if (grid) 4 else 0)
                 full(detail, if (grid) 0 else 3)
@@ -195,9 +222,28 @@ internal class BrowserAdapter(private val context: Context) : BaseAdapter() {
                 expand(text)
             }
         }
-    }
 
-    private companion object {
-        val imageFormats = setOf("jpg", "jpeg", "png", "webp", "gif")
+        fun showIcon(entry: LibraryEntry, bitmap: Bitmap?) {
+            val cover = entry.isFolder && bitmap != null
+            folderMark.visibility = if (cover) VISIBLE else INVISIBLE
+            icon.contentDescription = if (entry.isFolder) context.getString(R.string.folders) else null
+            icon.scaleType = when {
+                cover -> ImageView.ScaleType.CENTER_CROP
+                bitmap != null -> ImageView.ScaleType.FIT_CENTER
+                else -> ImageView.ScaleType.CENTER_INSIDE
+            }
+            if (bitmap != null) {
+                icon.setImageBitmap(bitmap)
+            } else {
+                icon.setImageResource(when {
+                    entry.isFolder -> R.drawable.browser_folder
+                    entry.format == "epub" -> R.drawable.book
+                    entry.format == "zip" -> R.drawable.browser_zip
+                    entry.format == "pdf" -> R.drawable.browser_pdf
+                    entry.format in imageExtensions -> R.drawable.browser_image
+                    else -> R.drawable.browser_file
+                })
+            }
+        }
     }
 }
