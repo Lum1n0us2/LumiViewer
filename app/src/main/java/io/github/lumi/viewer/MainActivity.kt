@@ -3,35 +3,44 @@ package io.github.lumi.viewer
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
 
-class MainActivity : LumiActivity() {
+class MainActivity : BrowserActivity() {
+    override val isLauncher = true
     private val history by lazy { History(this) }
+    private var displayedHistory: List<Recent>? = null
+    private lateinit var folderTab: Button
+    private lateinit var recentTab: Button
+    private lateinit var folders: LinearLayout
+    private lateinit var folderActions: FrameLayout
+    private lateinit var recentScroll: ScrollView
     private lateinit var recent: LinearLayout
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val pad = dp(24)
-        val page = column().apply { setPadding(pad, dp(32), pad, dp(24)) }
-        val header = row()
-        header.addView(ImageView(this).apply { setImageResource(R.drawable.book) }, dp(36), dp(36))
-        header.expand(label(getString(R.string.app_name), 36, bold = true).apply {
-            setPadding(dp(8), 0, 0, 0)
-            letterSpacing = -0.04f
-            isAccessibilityHeading = true
-            maxLines = 1
-            setAutoSizeTextTypeUniformWithConfiguration(16, 36, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-        })
+    override fun installBrowser(content: LinearLayout, actions: LinearLayout, state: Bundle?) {
+        folders = content
+        val page = column()
+        val header = row().apply { setPadding(dp(4), 0, dp(4), 0) }
+        folderTab = tab(R.string.folders) { selectTab(false) }
+        recentTab = tab(R.string.recent) { selectTab(true) }
+        header.expand(folderTab)
+        header.expand(recentTab)
+        // Keep tab positions stable when search, layout or both are hidden.
+        folderActions = FrameLayout(this).apply { addView(actions) }
+        header.addView(folderActions, dp(96), WRAP_CONTENT)
         header.addView(icon(if (dark) R.drawable.sun else R.drawable.moon,
             getString(if (dark) R.string.light else R.string.dark)) {
             val mode = if (dark) Configuration.UI_MODE_NIGHT_NO else Configuration.UI_MODE_NIGHT_YES
@@ -39,42 +48,80 @@ class MainActivity : LumiActivity() {
             recreate()
         })
         page.full(header)
-        page.full(action(R.string.open) {
-            startActivity(Intent(this, BrowserActivity::class.java))
-        }.apply {
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            compoundDrawablePadding = dp(12)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.folder, 0, 0, 0)
-        }, 32)
-        page.full(label(getString(R.string.recent), 21, bold = true).apply {
-            isAccessibilityHeading = true
-            setPadding(0, 0, 0, dp(16))
-        }, 40)
         page.line()
+        page.expand(folders)
         recent = column()
-        page.full(recent)
-        val width = minOf(resources.displayMetrics.widthPixels, dp(680))
-        val scroll = ScrollView(this).apply {
-            addView(page, FrameLayout.LayoutParams(width, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+        recentScroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(recent)
         }
-        setScreen(FrameLayout(this).apply { addView(scroll, MATCH_PARENT, MATCH_PARENT) })
+        page.expand(recentScroll)
+        setScreen(page)
+        selectTab(state?.getBoolean("recentTab") == true)
+    }
+
+    private fun tab(title: Int, clicked: () -> Unit) = Button(this).apply {
+        setText(title)
+        textSize = 16f
+        isAllCaps = false
+        stateListAnimator = null
+        elevation = 0f
+        minimumHeight = dp(52)
+        pressable(clicked = clicked)
+        setPadding(0, dp(8), 0, dp(8))
+    }
+
+    private fun Button.markSelected(active: Boolean) {
+        isSelected = active
+        setTextColor(getColor(if (active) R.color.link else R.color.muted))
+        typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        foreground = if (active) LayerDrawable(arrayOf(ColorDrawable(getColor(R.color.link)))).apply {
+            setLayerHeight(0, dp(3))
+            setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+        } else null
+    }
+
+    private fun selectTab(showHistory: Boolean) {
+        folderTab.markSelected(!showHistory)
+        recentTab.markSelected(showHistory)
+        if (showHistory && folders.hasFocus()) {
+            getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(folders.windowToken, 0)
+            folders.clearFocus()
+        }
+        folders.visibility = if (showHistory) View.GONE else View.VISIBLE
+        folderActions.visibility = if (showHistory) View.INVISIBLE else View.VISIBLE
+        recentScroll.visibility = if (showHistory) View.VISIBLE else View.GONE
+        if (showHistory) showRecent()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("recentTab", recentTab.isSelected)
+        super.onSaveInstanceState(outState)
+    }
+
+    @Deprecated("Return to folders before leaving the app")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (recentTab.isSelected) selectTab(false) else super.onBackPressed()
     }
 
     override fun onResume() {
         super.onResume()
-        showRecent()
+        if (recentTab.isSelected) showRecent()
     }
 
     private fun showRecent() {
-        recent.removeAllViews()
         val items = history.list()
+        if (items == displayedHistory) return
+        displayedHistory = items
+        recent.removeAllViews()
+        recent.setPadding(if (items.isEmpty()) dp(8) else dp(20), 0, dp(8), dp(16))
+        recent.gravity = if (items.isEmpty()) Gravity.CENTER else Gravity.TOP
         if (items.isEmpty()) {
-            recent.full(ImageView(this).apply { setImageResource(R.drawable.history) }, 64)
+            recent.full(ImageView(this).apply { setImageResource(R.drawable.history) })
             recent.full(label(getString(R.string.empty), 17, true).apply { gravity = Gravity.CENTER }, 16)
-            recent.full(label(getString(R.string.formats), 14).apply {
-                setTextColor(getColor(R.color.muted))
-                gravity = Gravity.CENTER
-            }, 8)
+            recent.addView(action(R.string.browse_folders) { selectTab(false) },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(20) })
         }
         for (item in items) {
             val line = row()

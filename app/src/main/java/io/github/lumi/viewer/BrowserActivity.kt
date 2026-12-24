@@ -25,12 +25,14 @@ import org.json.JSONArray
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
-class BrowserActivity : LumiActivity() {
+open class BrowserActivity : LumiActivity() {
     companion object {
         const val EXTRA_LINKED = "linked"
     }
 
-    private val linked by lazy { intent.getBooleanExtra(EXTRA_LINKED, false) }
+    // Only the private browser accepts navigation requests from within the app.
+    protected open val isLauncher = false
+    private val linked by lazy { !isLauncher && intent.getBooleanExtra(EXTRA_LINKED, false) }
     private var access: Boolean? = null
     private var restoredPath: String? = null
     private val library by lazy { Library(applicationContext) }
@@ -50,6 +52,7 @@ class BrowserActivity : LumiActivity() {
     private lateinit var searchBar: LinearLayout
     private lateinit var search: EditText
     private lateinit var toolbar: LinearLayout
+    private lateinit var upButton: ImageButton
     private lateinit var crumbs: HorizontalScrollView
     private lateinit var options: LinearLayout
     private lateinit var layoutButton: ImageButton
@@ -63,9 +66,13 @@ class BrowserActivity : LumiActivity() {
         grid = settings.getBoolean("browserGrid", false)
         newest = settings.getBoolean("browserNewest", false)
         val root = column()
-        toolbar = row().apply { setPadding(dp(4), dp(4), dp(4), dp(4)) }
-        toolbar.addView(icon(R.drawable.back, getString(R.string.back), ::back))
-        toolbar.expand(label(getString(R.string.browser), 23, true).apply { isAccessibilityHeading = true })
+        toolbar = row()
+        upButton = icon(R.drawable.back, getString(R.string.back), ::back)
+        if (!isLauncher) {
+            toolbar.setPadding(dp(4), dp(4), dp(4), dp(4))
+            toolbar.addView(upButton)
+            toolbar.expand(label(getString(R.string.browser), 23, true).apply { isAccessibilityHeading = true })
+        }
         searchButton = icon(R.drawable.search, getString(R.string.search)) { searching(true) }
         layoutButton = icon(R.drawable.grid, getString(R.string.grid_view)) {
             grid = !grid
@@ -76,8 +83,10 @@ class BrowserActivity : LumiActivity() {
             else icon(R.drawable.storage, getString(R.string.storage_locations), ::chooseStorage)
         toolbar.addView(searchButton)
         toolbar.addView(layoutButton)
-        toolbar.addView(connectButton)
-        root.full(toolbar)
+        if (!isLauncher) {
+            toolbar.addView(connectButton)
+            root.full(toolbar)
+        }
 
         searchBar = row().apply {
             visibility = GONE
@@ -98,8 +107,12 @@ class BrowserActivity : LumiActivity() {
         searchBar.expand(search)
         searchBar.addView(icon(R.drawable.close, getString(R.string.search_close)) { searching(false) })
         root.full(searchBar)
-        root.line()
-        options = row().apply { setPadding(dp(8), 0, dp(4), 0) }
+        if (!isLauncher) root.line()
+        options = row().apply {
+            visibility = GONE
+            setPadding(dp(8), 0, dp(4), 0)
+        }
+        if (isLauncher) options.addView(upButton)
         crumbs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         options.expand(crumbs)
         sortButton = label("", 14, true).apply {
@@ -115,6 +128,7 @@ class BrowserActivity : LumiActivity() {
         }
         options.addView(sortButton)
         options.addView(icon(R.drawable.refresh, getString(R.string.refresh)) { reload() })
+        if (isLauncher) options.addView(connectButton)
         root.full(options)
         listing = GridView(this).apply {
             adapter = files
@@ -146,13 +160,17 @@ class BrowserActivity : LumiActivity() {
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         root.full(hint)
-        setScreen(root)
+        installBrowser(root, toolbar, state)
         if (linked) {
             restorePath(settings.getString("browserPath", "[]"), library.roots())
             reload()
         } else {
             restoredPath = state?.getString("storagePath")
         }
+    }
+
+    protected open fun installBrowser(content: LinearLayout, actions: LinearLayout, state: Bundle?) {
+        setScreen(content)
     }
 
     override fun onResume() {
@@ -183,7 +201,7 @@ class BrowserActivity : LumiActivity() {
             message(R.string.storage_access, detail, R.string.allow_access, ::requestStorageAccess)
             return
         }
-        val recent = intent.data
+        val recent = if (isLauncher) null else intent.data
         if (recent?.scheme == "lumi") {
             startActivity(Intent(this, ReaderActivity::class.java).setData(recent))
             finish()
@@ -270,6 +288,7 @@ class BrowserActivity : LumiActivity() {
     }
 
     private fun updatePath() {
+        if (isLauncher) upButton.visibility = if (path.size > 1) VISIBLE else GONE
         val trail = row()
         val names = (if (linked) listOf(getString(R.string.locations)) else emptyList()) + path.map { it.name }
         names.forEachIndexed { depth, name ->

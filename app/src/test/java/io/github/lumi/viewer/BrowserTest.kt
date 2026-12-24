@@ -3,18 +3,14 @@ package io.github.lumi.viewer
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.AppOpsManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ProviderInfo
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.CancellationSignal
-import android.os.Environment
 import android.os.Looper
 import android.os.ParcelFileDescriptor
-import android.os.Process
-import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsProvider
@@ -36,8 +32,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowContentResolver
-import org.robolectric.shadows.ShadowEnvironment
-import org.robolectric.shadows.StorageVolumeBuilder
 import java.io.FileNotFoundException
 import java.util.concurrent.TimeUnit
 
@@ -98,6 +92,107 @@ class BrowserTest {
         }
     }
 
+    @Test fun mainStartsInFoldersAndKeepsSubfolderSearchAcrossTabChanges() {
+        mountPrimary()
+        storage.root.resolve("소설/여름.txt").writeText("여름")
+        setAccess(true)
+        val uri = Uri.parse("lumi://primary").buildUpon().appendPath("첫 장.txt").build()
+        History(RuntimeEnvironment.getApplication()).remember(Recent(uri, "첫 장.txt", "txt", 0, 1, 0f))
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val home = controller.get()
+            val root = home.awaitEntries("소설", "첫 장.txt")
+            assertTrue(root.isShown)
+            assertTrue(home.tab("폴더").isSelected)
+            assertFalse(home.tab("최근 파일").isSelected)
+            assertNull(shadowOf(home).nextStartedActivity)
+
+            root.open("소설")
+            home.awaitEntries("봄.txt", "여름.txt")
+            home.tap("검색")
+            home.views().filterIsInstance<EditText>().single { it.isShown }.setText("봄")
+            assertTrue(home.awaitEntries("봄.txt").isShown)
+
+            assertTrue(home.tab("최근 파일").performClick())
+            assertTrue(home.tab("최근 파일").isSelected)
+            assertFalse(home.tab("폴더").isSelected)
+            assertFalse(home.views().any { it.isShown && (it is GridView || it is EditText) })
+            assertTrue(home.views().filterIsInstance<TextView>().any { it.isShown && it.text == "첫 장.txt" })
+
+            assertTrue(home.tab("폴더").performClick())
+            assertTrue(home.tab("폴더").isSelected)
+            assertFalse(home.tab("최근 파일").isSelected)
+            assertTrue(home.awaitEntries("봄.txt").isShown)
+            val search = home.views().filterIsInstance<EditText>().single { it.isShown }
+            assertEquals("봄", search.text.toString())
+            search.text.clear()
+            assertTrue(home.awaitEntries("봄.txt", "여름.txt").isShown)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun rotationRestoresRecentsAndBackRevealsTheFolderButFreshLaunchStartsAtRoot() {
+        mountPrimary()
+        setAccess(true)
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val home = controller.get()
+            home.awaitEntries("소설", "첫 장.txt").open("소설")
+            assertTrue(home.awaitEntries("봄.txt").isShown)
+            assertTrue(home.tab("최근 파일").performClick())
+            controller.recreate()
+            val restored = controller.get()
+            assertTrue(restored.tab("최근 파일").isSelected)
+            assertFalse(restored.tab("폴더").isSelected)
+            assertFalse(restored.views().any { it is GridView && it.isShown })
+            restored.onBackPressed()
+            assertFalse(restored.isFinishing)
+            assertTrue(restored.tab("폴더").isSelected)
+            assertFalse(restored.tab("최근 파일").isSelected)
+            assertTrue(restored.awaitEntries("봄.txt").isShown)
+        }
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val fresh = controller.get()
+            assertTrue(fresh.tab("폴더").isSelected)
+            assertTrue(fresh.awaitEntries("소설", "첫 장.txt").isShown)
+        }
+    }
+
+    private fun MainActivity.tab(title: String) = views().filterIsInstance<TextView>()
+        .first { it.isShown && it.text.toString() == title }
+
+    @Test @Config(qualifiers = "w320dp-h568dp-mdpi")
+    fun folderControlsAndPermissionsStayScopedToTheFolderTab() {
+        mountPrimary()
+        setAccess(true)
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val home = controller.get()
+            home.awaitEntries("소설", "첫 장.txt")
+            val actions = listOf("검색", "격자로 보기", "새로고침", "저장 위치")
+            fun visibleActions() = home.views().filter { it.isShown }
+                .mapNotNull { it.contentDescription?.toString() }.toList()
+            assertTrue(visibleActions().containsAll(actions))
+            home.tap("격자로 보기")
+            home.tab("이름순").performClick()
+            assertTrue(home.tab("최신순").isShown)
+            home.tap("새로고침")
+            assertTrue(home.awaitEntries("소설", "첫 장.txt").numColumns > 1)
+            home.tap("목록으로 보기")
+            home.awaitEntries("소설", "첫 장.txt").open("소설")
+            home.awaitEntries("봄.txt")
+            home.tap("뒤로")
+            home.awaitEntries("소설", "첫 장.txt")
+            home.tab("최근 파일").performClick()
+            assertTrue(visibleActions().none { it in actions })
+            controller.pause()
+            setAccess(false)
+            controller.resume()
+            assertTrue(home.tab("최근 파일").isSelected)
+            home.tab("폴더").performClick()
+            assertTrue(home.tab("접근 허용").isShown)
+            assertTrue(visibleActions().none { it in actions })
+            assertFalse(home.awaitEntries().isShown)
+        }
+    }
+
     @Test fun localReadingResumesOnlyAfterPermissionReturns() {
         mountPrimary()
         setAccess(false)
@@ -105,10 +200,9 @@ class BrowserTest {
         val uri = Uri.parse("lumi://primary").buildUpon().appendPath("첫 장.txt").build()
         History(app).remember(Recent(uri, "첫 장.txt", "txt", 0, 1, 0f))
         Robolectric.buildActivity(MainActivity::class.java).setup().use { home ->
-            val title = home.get().findViewById<ViewGroup>(android.R.id.content)
-            val matches = arrayListOf<View>()
-            title.findViewsWithText(matches, "첫 장.txt", View.FIND_VIEWS_WITH_TEXT)
-            (matches.filterIsInstance<TextView>().first().parent as View).performClick()
+            assertTrue(home.get().tab("최근 파일").performClick())
+            val title = home.get().views().filterIsInstance<TextView>().first { it.isShown && it.text == "첫 장.txt" }
+            (title.parent as View).performClick()
             val open = shadowOf(home.get()).nextStartedActivity
             assertEquals(BrowserActivity::class.java.name, open.component?.className)
             assertEquals(uri, open.data)
@@ -200,19 +294,7 @@ class BrowserTest {
         storage.newFile("첫 장.txt").writeText("첫 장")
         storage.newFile("영화.mp4")
         storage.newFolder("소설").resolve("봄.txt").writeText("봄")
-        ShadowEnvironment.addExternalDir(storage.root.absolutePath)
-        ShadowEnvironment.setExternalStorageDirectory(storage.root.toPath())
-        ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED)
-        val manager = RuntimeEnvironment.getApplication().getSystemService(StorageManager::class.java)
-        shadowOf(manager).addStorageVolume(StorageVolumeBuilder("primary", storage.root, "내부 저장소",
-            Process.myUserHandle(), Environment.MEDIA_MOUNTED).setIsPrimary(true).build())
-    }
-
-    private fun setAccess(allowed: Boolean) {
-        val app = RuntimeEnvironment.getApplication()
-        val ops = shadowOf(app.getSystemService(AppOpsManager::class.java))
-        ops.setMode("android:manage_external_storage", app.applicationInfo.uid, app.packageName,
-            if (allowed) AppOpsManager.MODE_ALLOWED else AppOpsManager.MODE_IGNORED)
+        mountTestVolume(storage.root)
     }
 
     private fun linkedBrowser() = Robolectric.buildActivity(BrowserActivity::class.java,

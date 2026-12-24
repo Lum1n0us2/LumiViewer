@@ -1,9 +1,9 @@
 <resources>
     <string name="app_name">LumiViewer</string>
-    <string name="open">파일 열기</string>
-    <string name="recent">최근에 연 파일</string>
+    <string name="folders">폴더</string>
+    <string name="recent">최근 파일</string>
     <string name="empty">아직 연 파일이 없습니다</string>
-    <string name="formats">JPG, PNG, WebP, GIF, TXT, ZIP, PDF, EPUB</string>
+    <string name="browse_folders">폴더로 이동</string>
     <string name="light">밝은 화면으로 전환</string>
     <string name="dark">어두운 화면으로 전환</string>
     <string name="forget">%1$s 기록 삭제</string>

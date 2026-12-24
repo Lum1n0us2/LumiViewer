@@ -9,11 +9,13 @@ import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.SeekBar
 import android.widget.TextView
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -33,6 +35,11 @@ class AppTest {
     private val uri = Uri.parse("content://lumi-test/sample.txt")
     private val app get() = RuntimeEnvironment.getApplication()
 
+    @Before fun setUpStorage() {
+        mountTestVolume(tmp.root)
+        setAccess(false)
+    }
+
     private fun views(v: View): Sequence<View> = sequence {
         yield(v)
         if (v is ViewGroup) for (i in 0 until v.childCount) yieldAll(views(v.getChildAt(i)))
@@ -42,19 +49,84 @@ class AppTest {
     private fun Activity.control(description: String) = views().first { it.contentDescription == description }
     private fun Activity.labelled(value: String) = views().filterIsInstance<TextView>().first { it.text.toString() == value }
 
-    @Test fun emptyHomeOpensBrowserAndSwitchesTheme() {
+    @Test fun launcherShowsAccessInFoldersAndLetsUsersVisitEmptyRecentsWithoutGrantingAccess() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val home = controller.get()
-        home.labelled("아직 연 파일이 없습니다")
-        home.labelled("파일 열기").performClick()
-        assertEquals(BrowserActivity::class.java.name, shadowOf(home).nextStartedActivity.component?.className)
+        assertTrue(home.labelled("폴더").isSelected)
+        assertTrue(home.labelled("접근 허용").isShown)
+        assertNull(shadowOf(home).nextStartedActivity)
+        home.labelled("최근 파일").performClick()
+        assertFalse(home.labelled("접근 허용").isShown)
+        assertTrue(home.labelled("아직 연 파일이 없습니다").isShown)
+        home.labelled("폴더로 이동").performClick()
+        assertTrue(home.labelled("접근 허용").isShown)
+        assertFalse(home.labelled("아직 연 파일이 없습니다").isShown)
+        home.labelled("최근 파일").performClick()
         home.control("어두운 화면으로 전환").performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(controller.get().dark)
+        assertTrue(controller.get().labelled("최근 파일").isSelected)
         controller.get().control("밝은 화면으로 전환").performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(controller.get().dark)
+        assertTrue(controller.get().labelled("아직 연 파일이 없습니다").isShown)
         controller.close()
+    }
+
+    @Test fun launcherIgnoresPrivateNavigationExtrasAndData() {
+        val intent = Intent(app, MainActivity::class.java)
+            .setData(Uri.parse("lumi://primary/secret.txt"))
+            .putExtra(BrowserActivity.EXTRA_LINKED, true)
+        Robolectric.buildActivity(MainActivity::class.java, intent).setup().use { controller ->
+            val home = controller.get()
+            assertTrue(home.labelled("접근 허용").isShown)
+            assertNull(shadowOf(home).nextStartedActivity)
+            controller.pause()
+            setAccess(true)
+            controller.resume()
+            home.await("내부 저장소")
+            assertFalse(home.isFinishing)
+            assertNull(shadowOf(home).nextStartedActivity)
+        }
+    }
+
+    @Test fun tabButtonsWorkWithTheKeyboardAndKeepTheirPositionsOnNarrowScreens() {
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val home = controller.get()
+            val folder = home.labelled("폴더")
+            val recent = home.labelled("최근 파일")
+            val theme = home.control("어두운 화면으로 전환")
+            val positions = listOf(folder, recent, theme).map { it.left to it.right }
+            assertTrue(folder.right <= recent.left && recent.right <= theme.left)
+            for (tab in listOf(folder, recent)) {
+                assertTrue(tab.width >= home.dp(48) && tab.height >= home.dp(48))
+                assertEquals(1, tab.lineCount)
+            }
+            assertTrue(recent.requestFocusFromTouch())
+            for (event in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                assertTrue(home.dispatchKeyEvent(KeyEvent(event, KeyEvent.KEYCODE_ENTER)))
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(recent.isSelected)
+            assertTrue(home.labelled("폴더로 이동").isShown)
+            assertEquals(positions, listOf(folder, recent, theme).map { it.left to it.right })
+        }
+    }
+
+    @Test fun historyRefreshesAfterReadingAndRemovingTheLastEntry() {
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val home = controller.get()
+            home.labelled("최근 파일").performClick()
+            assertTrue(home.labelled("아직 연 파일이 없습니다").isShown)
+            controller.pause()
+            History(app).remember(Recent(uri, "이어서.txt", "txt", 1, 3, 0.25f))
+            controller.resume()
+            assertTrue(home.labelled("이어서.txt").isShown)
+            assertTrue(home.labelled("TXT   2 / 3").isShown)
+            home.control("이어서.txt 기록 삭제").performClick()
+            assertTrue(home.labelled("아직 연 파일이 없습니다").isShown)
+            assertTrue(History(app).list().isEmpty())
+        }
     }
 
     @Test @Config(qualifiers = "w800dp-h600dp-night-mdpi")
@@ -69,6 +141,7 @@ class AppTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val home = controller.get()
         assertTrue(home.dark)
+        home.labelled("최근 파일").performClick()
         (home.labelled(book.name).parent as View).performClick()
         assertEquals(uri, shadowOf(home).nextStartedActivity.data)
         home.control("기록.txt 기록 삭제").performClick()
