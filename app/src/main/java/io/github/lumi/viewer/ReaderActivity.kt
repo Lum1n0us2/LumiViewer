@@ -21,7 +21,13 @@ import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
-class ReaderActivity : LumiActivity() {
+// The public entry point only accepts provider URIs. Local paths stay inside this app.
+class ExternalReaderActivity : ReaderActivity() {
+    override val documentUri get() = intent.data?.takeIf { it.scheme == "content" }
+}
+
+open class ReaderActivity : LumiActivity() {
+    protected open val documentUri get() = intent.data
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var request: Future<*>? = null
@@ -45,7 +51,7 @@ class ReaderActivity : LumiActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val uri = intent.data ?: return finish()
+        val uri = documentUri ?: return finish()
         document = Document(applicationContext, uri)
         font = settings.getInt("font", 18)
         val layout = column()
@@ -189,7 +195,7 @@ class ReaderActivity : LumiActivity() {
         body.removeAllViews()
         body.addView(content, MATCH_PARENT, MATCH_PARENT)
         showing = true
-        if (!android.provider.DocumentsContract.isTreeUri(document.uri)) {
+        if (document.uri.scheme == "content" && !android.provider.DocumentsContract.isTreeUri(document.uri)) {
             try {
                 contentResolver.takePersistableUriPermission(document.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: SecurityException) {

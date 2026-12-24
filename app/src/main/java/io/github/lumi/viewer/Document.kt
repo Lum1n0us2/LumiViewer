@@ -27,6 +27,19 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
     val count get() = media?.count ?: checkNotNull(reading).count
 
     fun open() {
+        val file = if (uri.scheme == "lumi") {
+            val local = SharedStorage.file(context, uri)
+            name = local.name
+            format = formatFor(name, null) ?: throw OpenError(R.string.unsupported)
+            local
+        } else openProviderFile()
+        when (format) {
+            "txt", "epub" -> reading = ReadingBook(file, format)
+            else -> media = MediaBook(file, format, context.resources)
+        }
+    }
+
+    private fun openProviderFile(): File {
         if (uri.scheme != "content") throw OpenError(R.string.no_access)
         val resolver = context.contentResolver
         val columns = arrayOf(OpenableColumns.DISPLAY_NAME)
@@ -36,11 +49,7 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
         name = display?.takeIf(String::isNotBlank) ?: context.getString(R.string.fallback_name)
         format = formatFor(name, null) ?: formatFor(name, resolver.getType(uri))
             ?: throw OpenError(R.string.unsupported)
-        val file = seekableFile()
-        when (format) {
-            "txt", "epub" -> reading = ReadingBook(file, format)
-            else -> media = MediaBook(file, format, context.resources)
-        }
+        return seekableFile()
     }
 
     private fun seekableFile(): File {

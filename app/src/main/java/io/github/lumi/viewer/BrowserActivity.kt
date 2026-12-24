@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 class BrowserActivity : LumiActivity() {
+    companion object {
+        const val EXTRA_LINKED = "linked"
+    }
+
+    private val linked by lazy { intent.getBooleanExtra(EXTRA_LINKED, false) }
+    private var access: Boolean? = null
+    private var restoredPath: String? = null
     private val library by lazy { Library(applicationContext) }
     private val files by lazy { BrowserAdapter(this) }
     private val path = mutableListOf<LibraryEntry>()
@@ -64,7 +72,8 @@ class BrowserActivity : LumiActivity() {
             settings.edit().putBoolean("browserGrid", grid).apply()
             showEntries(listing.firstVisiblePosition)
         }
-        connectButton = icon(R.drawable.connect, getString(R.string.connect), ::connect)
+        connectButton = if (linked) icon(R.drawable.connect, getString(R.string.connect), ::connect)
+            else icon(R.drawable.storage, getString(R.string.storage_locations), ::chooseStorage)
         toolbar.addView(searchButton)
         toolbar.addView(layoutButton)
         toolbar.addView(connectButton)
@@ -122,7 +131,7 @@ class BrowserActivity : LumiActivity() {
                 }
             }
             setOnItemLongClickListener { _, _, position, _ ->
-                if (path.isNotEmpty()) return@setOnItemLongClickListener false
+                if (!linked || path.isNotEmpty()) return@setOnItemLongClickListener false
                 confirmDisconnect(files.getItem(position))
                 true
             }
@@ -138,14 +147,101 @@ class BrowserActivity : LumiActivity() {
         }
         root.full(hint)
         setScreen(root)
-        restorePath()
-        reload()
+        if (linked) {
+            restorePath(settings.getString("browserPath", "[]"), library.roots())
+            reload()
+        } else {
+            restoredPath = state?.getString("storagePath")
+        }
     }
 
-    private fun restorePath() {
-        val saved = JSONArray(settings.getString("browserPath", "[]"))
+    override fun onResume() {
+        super.onResume()
+        if (!linked) checkStorage()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == STORAGE_REQUEST) checkStorage()
+    }
+
+    private fun checkStorage() {
+        val granted = hasStorageAccess()
+        if (access == granted) return
+        access = granted
+        if (!granted) {
+            cancelLoad()
+            ready = false
+            searching(false)
+            path.clear()
+            entries = emptyList()
+            files.submit(emptyList(), grid, false)
+            for (view in listOf(listing, options, searchButton, layoutButton, connectButton, hint)) {
+                view.visibility = GONE
+            }
+            val detail = if (Build.VERSION.SDK_INT >= 30) R.string.all_files_detail else R.string.legacy_access_detail
+            message(R.string.storage_access, detail, R.string.allow_access, ::requestStorageAccess)
+            return
+        }
+        val recent = intent.data
+        if (recent?.scheme == "lumi") {
+            startActivity(Intent(this, ReaderActivity::class.java).setData(recent))
+            finish()
+        } else openStorage()
+    }
+
+    private fun openStorage() {
+        load({ SharedStorage.volumes(applicationContext) }) { volumes ->
+            path.clear()
+            restorePath(restoredPath, volumes)
+            restoredPath = null
+            if (path.isEmpty()) path.add(volumes.first())
+            reload()
+        }
+    }
+
+    private fun linkedFolders() {
+        startActivity(Intent(this, BrowserActivity::class.java).putExtra(EXTRA_LINKED, true))
+    }
+
+    private val dialogTheme get() = if (dark) android.R.style.Theme_Material_Dialog_Alert
+        else android.R.style.Theme_Material_Light_Dialog_Alert
+
+    private fun chooseStorage() {
+        // Recheck mounted volumes each time so that inserted and removed SD cards are reflected.
+        val token = generation
+        worker.execute {
+            val volumes = runCatching { SharedStorage.volumes(applicationContext) }.getOrDefault(emptyList())
+            main.post {
+                if (isFinishing || isDestroyed || token != generation) return@post
+                val labels = volumes.map { it.name } + getString(R.string.locations)
+                AlertDialog.Builder(this, dialogTheme)
+                    .setTitle(R.string.storage_locations)
+                    .setItems(labels.toTypedArray()) { _, index ->
+                        if (index == volumes.size) linkedFolders()
+                        else {
+                            path.clear()
+                            path.add(volumes[index])
+                            reload()
+                        }
+                    }.show()
+            }
+        }
+    }
+
+    private fun encodedPath() = JSONArray().apply {
+        path.forEach { put(JSONArray().put(it.uri.toString()).put(it.name)) }
+    }.toString()
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (!linked) outState.putString("storagePath", encodedPath())
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun restorePath(serialized: String?, roots: List<LibraryEntry>) {
+        val saved = JSONArray(serialized ?: return)
         if (saved.length() == 0) return
-        val root = library.roots().find { it.uri.toString() == saved.getJSONArray(0).getString(0) } ?: return
+        val root = roots.find { it.uri.toString() == saved.getJSONArray(0).getString(0) } ?: return
         path.add(root)
         for (i in 1 until saved.length()) {
             val item = saved.getJSONArray(i)
@@ -156,9 +252,7 @@ class BrowserActivity : LumiActivity() {
     private fun reload() {
         ready = false
         searching(false)
-        val saved = JSONArray()
-        path.forEach { saved.put(JSONArray().put(it.uri.toString()).put(it.name)) }
-        settings.edit().putString("browserPath", saved.toString()).apply()
+        if (linked) settings.edit().putString("browserPath", encodedPath()).apply()
         updatePath()
         val current = path.lastOrNull()
         if (current == null) {
@@ -167,7 +261,7 @@ class BrowserActivity : LumiActivity() {
             ready = true
             showEntries()
         } else {
-            load({ library.list(current.uri) }) {
+            load({ if (linked) library.list(current.uri) else SharedStorage.list(applicationContext, current.uri) }) {
                 entries = it
                 ready = true
                 showEntries()
@@ -177,19 +271,20 @@ class BrowserActivity : LumiActivity() {
 
     private fun updatePath() {
         val trail = row()
-        val names = listOf(getString(R.string.locations)) + path.map { it.name }
+        val names = (if (linked) listOf(getString(R.string.locations)) else emptyList()) + path.map { it.name }
         names.forEachIndexed { depth, name ->
+            val target = if (linked) depth else depth + 1
             if (depth > 0) trail.addView(label("/", 16).apply { setTextColor(getColor(R.color.muted)) })
-            trail.addView(label(name, 15, depth == path.size).apply {
+            trail.addView(label(name, 15, target == path.size).apply {
                 setPadding(dp(8), 0, dp(8), 0)
                 minimumHeight = dp(48)
                 gravity = Gravity.CENTER_VERTICAL
                 maxWidth = dp(192)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.MIDDLE
-                if (depth < path.size) {
+                if (target < path.size) {
                     setTextColor(getColor(R.color.link))
-                    pressable { upTo(depth) }
+                    pressable { upTo(target) }
                 }
             })
         }
@@ -230,19 +325,19 @@ class BrowserActivity : LumiActivity() {
         listing.visibility = if (shown.isEmpty()) GONE else VISIBLE
         info.visibility = if (shown.isEmpty()) VISIBLE else GONE
         when {
-            empty -> message(R.string.connect_prompt, R.string.connect_detail, true)
+            empty -> message(R.string.connect_prompt, R.string.connect_detail, R.string.connect, ::connect)
             shown.isEmpty() -> message(if (query.isBlank()) R.string.empty_directory else R.string.empty_search)
         }
     }
 
-    private fun message(title: Int, detail: Int? = null, allowConnect: Boolean = false) {
+    private fun message(title: Int, detail: Int? = null, button: Int? = null, click: () -> Unit = {}) {
         val panel = column().apply {
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(20), dp(24), dp(20))
-            if (allowConnect) addView(ImageView(context).apply {
+            if (button != null) addView(ImageView(context).apply {
                 setImageResource(R.drawable.browser_folder)
             }, dp(64), dp(64))
-            full(label(getString(title), if (allowConnect) 20 else 16, allowConnect).apply {
+            full(label(getString(title), if (button != null) 20 else 16, button != null).apply {
                 gravity = Gravity.CENTER
             }, 16)
             if (detail != null) full(label(getString(detail), 15).apply {
@@ -250,8 +345,14 @@ class BrowserActivity : LumiActivity() {
                 gravity = Gravity.CENTER
                 setLineSpacing(0f, 1.2f)
             }, 12)
-            if (allowConnect) addView(action(R.string.connect, ::connect),
+            if (button != null) addView(action(button, click),
                 LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(24) })
+            if (button == R.string.allow_access) addView(label(getString(R.string.use_linked), 15, true).apply {
+                setTextColor(getColor(R.color.link))
+                minimumHeight = dp(48)
+                gravity = Gravity.CENTER
+                pressable(clicked = ::linkedFolders)
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         }
         info.removeAllViews()
         info.addView(panel)
@@ -297,8 +398,7 @@ class BrowserActivity : LumiActivity() {
     }
 
     private fun confirmDisconnect(entry: LibraryEntry) {
-        val theme = if (dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert
-        AlertDialog.Builder(this, theme)
+        AlertDialog.Builder(this, dialogTheme)
             .setTitle(R.string.disconnect)
             .setMessage(getString(R.string.disconnect_confirm, entry.name))
             .setNegativeButton(android.R.string.cancel, null)
@@ -329,8 +429,16 @@ class BrowserActivity : LumiActivity() {
                 if (generation != token || isDestroyed || isFinishing) return@post
                 main.removeCallbacksAndMessages(null)
                 result.fold(display) {
-                    options.visibility = VISIBLE
-                    message(R.string.folder_error, allowConnect = true)
+                    if (linked) {
+                        options.visibility = VISIBLE
+                        message(R.string.folder_error, button = R.string.connect, click = ::connect)
+                    } else if (!hasStorageAccess()) {
+                        checkStorage()
+                    } else {
+                        options.visibility = if (path.isEmpty()) GONE else VISIBLE
+                        connectButton.visibility = VISIBLE
+                        message(R.string.storage_error, button = R.string.storage_retry, click = ::openStorage)
+                    }
                 }
             }
         }
@@ -339,7 +447,7 @@ class BrowserActivity : LumiActivity() {
     private fun back() {
         when {
             searchBar.visibility == VISIBLE -> searching(false)
-            path.isNotEmpty() -> upTo(path.lastIndex)
+            path.size > (if (linked) 0 else 1) -> upTo(path.lastIndex)
             else -> finish()
         }
     }

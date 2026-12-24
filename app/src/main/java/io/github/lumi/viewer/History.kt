@@ -37,7 +37,7 @@ internal class History(private val context: Context) {
     }
 
     private fun release(uri: Uri) {
-        if (android.provider.DocumentsContract.isTreeUri(uri)) return
+        if (uri.scheme != "content" || android.provider.DocumentsContract.isTreeUri(uri)) return
         try {
             context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) {

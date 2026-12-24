@@ -1,31 +1,43 @@
 package io.github.lumi.viewer
 
-import android.content.Intent
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.AppOpsManager
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ProviderInfo
 import android.database.MatrixCursor
+import android.net.Uri
 import android.os.CancellationSignal
+import android.os.Environment
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsProvider
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.GridView
 import android.widget.TextView
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.shadows.StorageVolumeBuilder
 import java.io.FileNotFoundException
 import java.util.concurrent.TimeUnit
 
@@ -33,9 +45,182 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
 class BrowserTest {
     private val tree = DocumentsContract.buildTreeDocumentUri("lumi.files", "books")
+    @get:Rule val storage = TemporaryFolder()
+
+    @Test fun accessSettingsCanBeDeclinedAndRetriedWithoutOpeningTheFolderPicker() {
+        mountPrimary()
+        setAccess(false)
+        Robolectric.buildActivity(BrowserActivity::class.java).setup().use { controller ->
+            val browser = controller.get()
+            assertNull(shadowOf(browser).nextStartedActivity)
+            browser.allowAccess()
+            val settings = shadowOf(browser).nextStartedActivity
+            assertEquals(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, settings.action)
+            assertEquals("package:${browser.packageName}", settings.dataString)
+
+            controller.pause().resume()
+            assertFalse(browser.isFinishing)
+            assertNull(shadowOf(browser).nextStartedActivity)
+            browser.allowAccess()
+            assertEquals(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                shadowOf(browser).nextStartedActivity.action)
+            controller.pause()
+            setAccess(true)
+            controller.resume()
+            browser.awaitEntries("소설", "첫 장.txt")
+            assertNull(shadowOf(browser).nextStartedActivity)
+            controller.pause()
+            setAccess(false)
+            controller.resume()
+            assertTrue(browser.views().filterIsInstance<TextView>().any { it.isShown && it.text == "접근 허용" })
+            browser.awaitEntries()
+        }
+    }
+
+    @Test fun grantedAccessListsInternalStorageAndOpensLocalDocuments() {
+        mountPrimary()
+        setAccess(true)
+        Robolectric.buildActivity(BrowserActivity::class.java).setup().use {
+            val browser = it.get()
+            val root = browser.awaitEntries("소설", "첫 장.txt")
+            assertTrue(browser.views().filterIsInstance<TextView>().any { it.text == "내부 저장소" })
+            assertNull(shadowOf(browser).nextStartedActivity)
+            root.open("소설")
+            browser.awaitEntries("봄.txt").open("봄.txt")
+            val opened = shadowOf(browser).nextStartedActivity
+            assertEquals(ReaderActivity::class.java.name, opened.component?.className)
+            assertEquals(Uri.parse("lumi://primary").buildUpon().appendPath("소설").appendPath("봄.txt").build(),
+                opened.data)
+            Document(browser, requireNotNull(opened.data)).use { book ->
+                book.open()
+                assertEquals("봄", (book.reading!!.chapter(0).blocks.single() as ReadingBlock.Text).value)
+            }
+        }
+    }
+
+    @Test fun localReadingResumesOnlyAfterPermissionReturns() {
+        mountPrimary()
+        setAccess(false)
+        val app = RuntimeEnvironment.getApplication()
+        val uri = Uri.parse("lumi://primary").buildUpon().appendPath("첫 장.txt").build()
+        History(app).remember(Recent(uri, "첫 장.txt", "txt", 0, 1, 0f))
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { home ->
+            val title = home.get().findViewById<ViewGroup>(android.R.id.content)
+            val matches = arrayListOf<View>()
+            title.findViewsWithText(matches, "첫 장.txt", View.FIND_VIEWS_WITH_TEXT)
+            (matches.filterIsInstance<TextView>().first().parent as View).performClick()
+            val open = shadowOf(home.get()).nextStartedActivity
+            assertEquals(BrowserActivity::class.java.name, open.component?.className)
+            assertEquals(uri, open.data)
+            Robolectric.buildActivity(BrowserActivity::class.java, open).setup().use { controller ->
+                assertNull(shadowOf(controller.get()).nextStartedActivity)
+                controller.pause()
+                setAccess(true)
+                controller.resume()
+                val resumed = shadowOf(controller.get()).nextStartedActivity
+                assertEquals(ReaderActivity::class.java.name, resumed.component?.className)
+                assertEquals(uri, resumed.data)
+            }
+        }
+    }
+
+    @Test fun externalReaderRejectsPrivateAppUris() {
+        val uri = Uri.parse("lumi://primary/book.txt")
+        Robolectric.buildActivity(ExternalReaderActivity::class.java, Intent(Intent.ACTION_VIEW, uri))
+            .create().use { assertTrue(it.get().isFinishing) }
+    }
+
+    @Test fun storageMenuOpensLinkedFoldersWithoutAskingAgain() {
+        mountPrimary()
+        setAccess(true)
+        Robolectric.buildActivity(BrowserActivity::class.java).setup().use { controller ->
+            val browser = controller.get()
+            browser.awaitEntries("소설", "첫 장.txt")
+            browser.tap("저장 위치")
+            for (i in 1..200) {
+                shadowOf(Looper.getMainLooper()).idle()
+                if (ShadowAlertDialog.getLatestAlertDialog()?.isShowing == true) break
+                Thread.sleep(10)
+            }
+            val list = ShadowAlertDialog.getLatestAlertDialog().listView
+            val last = list.count - 1
+            assertEquals("연결한 폴더", list.getItemAtPosition(last))
+            list.performItemClick(list.adapter.getView(last, null, list), last, list.adapter.getItemId(last))
+            assertTrue(shadowOf(browser).nextStartedActivity.getBooleanExtra(BrowserActivity.EXTRA_LINKED, false))
+        }
+    }
+
+    @Test @Config(sdk = [29])
+    fun legacyReadGrantOpensRootAndRemembersCurrentFolderDuringRotation() {
+        mountPrimary()
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
+        Robolectric.buildActivity(BrowserActivity::class.java).setup().use { controller ->
+            controller.get().awaitEntries("소설", "첫 장.txt").open("소설")
+            controller.get().awaitEntries("봄.txt")
+            controller.recreate()
+            val restored = controller.get()
+            restored.awaitEntries("봄.txt")
+            restored.tap("뒤로")
+            restored.awaitEntries("소설", "첫 장.txt")
+            restored.tap("뒤로")
+            assertTrue(restored.isFinishing)
+        }
+    }
+
+    @Test @Config(sdk = [29])
+    fun legacyDevicesRequestReadPermissionAndStayInTheBrowserOnDenial() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).denyPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
+        Robolectric.buildActivity(BrowserActivity::class.java).setup().use {
+            val browser = it.get()
+            assertNull(shadowOf(browser).nextStartedActivity)
+            browser.allowAccess()
+            val request = shadowOf(browser).lastRequestedPermission
+            assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", shadowOf(browser).nextStartedActivity.action)
+            assertArrayEquals(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), request.requestedPermissions)
+            browser.onRequestPermissionsResult(request.requestCode, request.requestedPermissions,
+                intArrayOf(PackageManager.PERMISSION_DENIED))
+            assertFalse(browser.isFinishing)
+            assertNull(shadowOf(browser).nextStartedActivity)
+            assertTrue(browser.views().filterIsInstance<TextView>().any { it.isShown && it.text == "접근 허용" })
+            val linked = browser.getString(R.string.use_linked)
+            browser.views().filterIsInstance<TextView>().first { it.text == linked }.performClick()
+            val fallback = shadowOf(browser).nextStartedActivity
+            assertEquals(BrowserActivity::class.java.name, fallback.component?.className)
+            assertTrue(fallback.getBooleanExtra(BrowserActivity.EXTRA_LINKED, false))
+        }
+    }
+
+    private fun BrowserActivity.allowAccess() {
+        val button = views().filterIsInstance<TextView>().first { it.isShown && it.text == "접근 허용" }
+        assertTrue(button.performClick())
+    }
+
+    private fun mountPrimary() {
+        storage.newFile("첫 장.txt").writeText("첫 장")
+        storage.newFile("영화.mp4")
+        storage.newFolder("소설").resolve("봄.txt").writeText("봄")
+        ShadowEnvironment.addExternalDir(storage.root.absolutePath)
+        ShadowEnvironment.setExternalStorageDirectory(storage.root.toPath())
+        ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED)
+        val manager = RuntimeEnvironment.getApplication().getSystemService(StorageManager::class.java)
+        shadowOf(manager).addStorageVolume(StorageVolumeBuilder("primary", storage.root, "내부 저장소",
+            Process.myUserHandle(), Environment.MEDIA_MOUNTED).setIsPrimary(true).build())
+    }
+
+    private fun setAccess(allowed: Boolean) {
+        val app = RuntimeEnvironment.getApplication()
+        val ops = shadowOf(app.getSystemService(AppOpsManager::class.java))
+        ops.setMode("android:manage_external_storage", app.applicationInfo.uid, app.packageName,
+            if (allowed) AppOpsManager.MODE_ALLOWED else AppOpsManager.MODE_IGNORED)
+    }
+
+    private fun linkedBrowser() = Robolectric.buildActivity(BrowserActivity::class.java,
+        Intent(RuntimeEnvironment.getApplication(), BrowserActivity::class.java)
+            .putExtra(BrowserActivity.EXTRA_LINKED, true)).setup()
 
     @Test fun emptyBrowserWaitsForExplicitFolderConnection() {
-        Robolectric.buildActivity(BrowserActivity::class.java).setup().use {
+        linkedBrowser().use {
             val browser = it.get()
             shadowOf(Looper.getMainLooper()).idle()
             assertNull(shadowOf(browser).nextStartedActivityForResult)
@@ -48,7 +233,7 @@ class BrowserTest {
     @Suppress("DEPRECATION")
     @Test fun navigatesTreeSkipsVideoAndOpensSelectedDocument() {
         connect()
-        Robolectric.buildActivity(BrowserActivity::class.java).setup().use {
+        linkedBrowser().use {
             val browser = it.get()
             browser.awaitEntries("내 책").open("내 책")
             browser.awaitEntries("소설", "목차.pdf").open("소설")
@@ -67,7 +252,7 @@ class BrowserTest {
     @Test @Config(qualifiers = "w320dp-h568dp-mdpi")
     fun selectedFolderReopensThenDisconnectRemovesOnlyTheLink() {
         registerBooks()
-        Robolectric.buildActivity(BrowserActivity::class.java).setup().use { controller ->
+        linkedBrowser().use { controller ->
             val browser = controller.get()
             browser.views().filterIsInstance<TextView>().first { it.text == "폴더 연결" }.performClick()
             val picker = shadowOf(browser).peekNextStartedActivityForResult()
@@ -83,7 +268,11 @@ class BrowserTest {
             val list = restored.awaitEntries("내 책")
             list.onItemLongClickListener!!.onItemLongClick(list, list.adapter.getView(0, null, list), 0, 0)
             ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-            shadowOf(Looper.getMainLooper()).idle()
+            for (i in 1..200) {
+                shadowOf(Looper.getMainLooper()).idle()
+                if (restored.views().filterIsInstance<TextView>().any { it.isShown && it.text == "폴더 연결" }) break
+                Thread.sleep(10)
+            }
             restored.awaitEntries()
             assertTrue(Library(restored).roots().isEmpty())
             assertTrue(restored.contentResolver.persistedUriPermissions.isEmpty())
@@ -93,7 +282,7 @@ class BrowserTest {
     @Test @Config(qualifiers = "w800dp-h600dp-night-mdpi")
     fun gridAndListShareTheCurrentFolderAndSearch() {
         connect()
-        Robolectric.buildActivity(BrowserActivity::class.java).setup().use {
+        linkedBrowser().use {
             val browser = it.get()
             browser.awaitEntries("내 책").open("내 책")
             browser.awaitEntries("소설", "목차.pdf")

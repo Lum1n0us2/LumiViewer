@@ -119,7 +119,8 @@ internal class BrowserAdapter(private val context: Context) : BaseAdapter() {
 
     private fun thumbnail(entry: LibraryEntry, signal: CancellationSignal): Bitmap? {
         val resolver = context.contentResolver
-        if (Build.VERSION.SDK_INT >= 29) {
+        val local = entry.uri.scheme == "lumi"
+        if (!local && Build.VERSION.SDK_INT >= 29) {
             try {
                 val bitmap = resolver.loadThumbnail(entry.uri, Size(edge, edge), signal)
                 val longest = maxOf(bitmap.width, bitmap.height)
@@ -133,7 +134,8 @@ internal class BrowserAdapter(private val context: Context) : BaseAdapter() {
         }
         signal.throwIfCanceled()
         if (entry.size == null || entry.size !in 1L..16L * 1024 * 1024) return null
-        val source = ImageDecoder.createSource(resolver, entry.uri)
+        val source = if (local) ImageDecoder.createSource(SharedStorage.file(context, entry.uri))
+            else ImageDecoder.createSource(resolver, entry.uri)
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             signal.throwIfCanceled()
             val w = info.size.width

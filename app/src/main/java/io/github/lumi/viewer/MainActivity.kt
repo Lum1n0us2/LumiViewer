@@ -103,6 +103,10 @@ class MainActivity : LumiActivity() {
     }
 
     private fun open(uri: Uri) {
-        startActivity(Intent(this, ReaderActivity::class.java).setData(uri))
+        if (uri.scheme == "lumi" && !hasStorageAccess()) {
+            startActivity(Intent(this, BrowserActivity::class.java).setData(uri))
+        } else {
+            startActivity(Intent(this, ReaderActivity::class.java).setData(uri))
+        }
     }
 }

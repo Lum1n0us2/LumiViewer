@@ -1,0 +1,11 @@
+<resources>
+    <string name="storage_access">내부 저장소 탐색</string>
+    <string name="all_files_detail">폴더를 하나씩 연결하지 않고 파일을 찾으려면 설정에서 LumiViewer의 ‘모든 파일 접근’을 허용하세요. 앱은 원본을 수정하거나 삭제하지 않습니다.</string>
+    <string name="legacy_access_detail">내부 저장소에서 문서와 이미지를 찾으려면 파일 읽기 권한을 허용하세요.</string>
+    <string name="allow_access">접근 허용</string>
+    <string name="use_linked">선택한 폴더만 보기</string>
+    <string name="storage_locations">저장 위치</string>
+    <string name="storage_settings_missing">설정에서 LumiViewer의 파일 접근 권한을 확인하세요.</string>
+    <string name="storage_error">이 위치를 열 수 없습니다. 저장 장치나 폴더 접근 권한을 확인하세요.</string>
+    <string name="storage_retry">저장소 다시 열기</string>
+</resources>
