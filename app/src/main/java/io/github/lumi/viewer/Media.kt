@@ -35,7 +35,13 @@ class MediaBook(
     }
 
     @Synchronized
-    fun render(index: Int, width: Int, height: Int, pagesPerScreen: Int = 1): Drawable {
+    fun render(
+        index: Int,
+        width: Int,
+        height: Int,
+        pagesPerScreen: Int = 1,
+        software: Boolean = false
+    ): Drawable {
         if (closed) throw IOException("파일이 닫혔습니다.")
         require(index in 0 until count && width > 0 && height > 0)
         if (pdf != null) {
@@ -54,6 +60,7 @@ class MediaBook(
             ImageDecoder.createSource(ByteBuffer.wrap(archive.read(index)))
         }
         return ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
+            if (software) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val size = info.size
             val (w, h) = renderSize(size.width, size.height, width, height, pagesPerScreen = pagesPerScreen)
             decoder.setTargetSize(w, h)

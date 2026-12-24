@@ -154,7 +154,8 @@ open class ReaderActivity : LumiActivity() {
         val updated = viewerOptions()
         val reflow = if (document.reading != null)
             updated.paged != options.paged || updated.font != options.font
-        else updated.wide != options.wide
+        else updated.wide != options.wide ||
+            (updated.imageEffect == TurnEffect.PAPER && options.imageEffect != TurnEffect.PAPER)
         if (opened && reflow) recreate() else options = updated
     }
 
@@ -268,11 +269,13 @@ open class ReaderActivity : LumiActivity() {
         } else {
             val first = spreadStart(page, spread)
             val size = minOf(spread, document.count - first)
+            val software = options.imageEffect == TurnEffect.PAPER
             filename.text = document.imageAt(page)?.name ?: document.name
             load({
                 val images = List(size) { offset ->
                     try {
-                        Result.success(document.renderImage(first + offset, (width / size).coerceAtLeast(1), height, size))
+                        Result.success(document.renderImage(first + offset,
+                            (width / size).coerceAtLeast(1), height, size, software))
                     } catch (error: Exception) {
                         if (error is InterruptedException) throw error
                         Result.failure(error)

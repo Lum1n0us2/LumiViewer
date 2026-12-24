@@ -15,17 +15,25 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import kotlin.math.abs
 
-internal enum class TurnEffect { NONE, SLIDE, FADE }
+internal enum class TurnEffect { NONE, SLIDE, FADE, PAPER }
 
 internal fun FrameLayout.showPage(content: View, direction: Int, effect: TurnEffect) {
     val previous = getChildAt(childCount - 1)
     val keepFocus = previous?.hasFocus() == true && !isInTouchMode
     previous?.animate()?.cancel()
+    val animate = previous != null && previous !== content && previous.width > 0 && width > 0 &&
+        direction != 0 && effect != TurnEffect.NONE && ValueAnimator.areAnimatorsEnabled()
+    // Capture while the old page is still attached, including its current zoom or scroll position.
+    val sheet = if (animate && effect == TurnEffect.PAPER)
+        PaperTurn.capture(previous, content, direction) else null
     removeAllViews()
     addView(content, MATCH_PARENT, MATCH_PARENT)
     if (keepFocus) content.requestFocus()
-    if (previous == null || previous === content || previous.width == 0 || width == 0 ||
-        direction == 0 || effect == TurnEffect.NONE || !ValueAnimator.areAnimatorsEnabled()) return
+    if (!animate) return
+    if (effect == TurnEffect.PAPER) {
+        sheet?.startOn(this)
+        return
+    }
 
     // Keep the outgoing page visible without letting it receive touches or keyboard focus.
     overlay.add(previous)

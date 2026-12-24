@@ -60,14 +60,20 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
         return (recent?.index ?: 0).coerceIn(0, count - 1)
     }
 
-    fun renderImage(index: Int, width: Int, height: Int, pagesPerScreen: Int): Drawable {
+    fun renderImage(
+        index: Int,
+        width: Int,
+        height: Int,
+        pagesPerScreen: Int,
+        software: Boolean = false
+    ): Drawable {
         val image = imageAt(index)
-        if (image == null) return checkNotNull(media).render(index, width, height, pagesPerScreen)
-        if (image.uri == uri) return checkNotNull(media).render(0, width, height, pagesPerScreen)
+        if (image == null) return checkNotNull(media).render(index, width, height, pagesPerScreen, software)
+        if (image.uri == uri) return checkNotNull(media).render(0, width, height, pagesPerScreen, software)
         return Document(context, image.uri).use { sibling ->
             sibling.open()
             require(sibling.format in imageExtensions)
-            checkNotNull(sibling.media).render(0, width, height, pagesPerScreen)
+            checkNotNull(sibling.media).render(0, width, height, pagesPerScreen, software)
         }
     }
 

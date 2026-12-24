@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Looper
 import android.view.View
@@ -89,6 +90,82 @@ class ViewerFlowTest {
             controller.get().label("텍스트 뷰어").performClick()
             assertTrue((controller.get().label("페이드") as RadioButton).isChecked)
             assertEquals(ViewerOptions(20, true, false, TurnEffect.FADE, TurnEffect.NONE), app.viewerOptions())
+        }
+    }
+
+    @Test fun paperTurnsInPagedTextKeepTheImageDefaultAndRestoreTheFirstPage() {
+        Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
+            val screen = controller.get()
+            assertTrue((screen.label("슬라이드") as RadioButton).isChecked)
+            screen.label("페이지 넘김").performClick()
+            screen.label("종이 넘김").performClick()
+            screen.label("이미지 뷰어").performClick()
+            assertTrue((screen.label("슬라이드") as RadioButton).isChecked)
+            controller.recreate()
+            controller.get().label("텍스트 뷰어").performClick()
+            assertTrue((controller.get().label("종이 넘김") as RadioButton).isChecked)
+        }
+        assertEquals(TurnEffect.PAPER, app.viewerOptions().textEffect)
+        assertEquals(TurnEffect.SLIDE, app.viewerOptions().imageEffect)
+        tmp.newFile("story.txt").writeText((1..100).joinToString("\n") { "기록 $it" })
+        open("story.txt").use { c ->
+            fun visibleText() = c.get().views().filterIsInstance<TextPageFrame>()
+                .flatMap { it.descendants() }.filterIsInstance<TextView>()
+                .firstOrNull { it.isShown && it.width > 0 }?.text?.toString()
+            await { visibleText()?.startsWith("기록 1\n") == true }
+            val first = visibleText()
+            c.get().button("다음 페이지").performClick()
+            await { visibleText()?.let { it.isNotBlank() && it != first } == true }
+            assertEquals(1, c.get().seekBar().progress)
+            assertTrue(checkNotNull(history).scroll > 0f)
+            c.get().button("이전 페이지").performClick()
+            await { visibleText() == first }
+            assertEquals(0f, checkNotNull(history).scroll)
+        }
+    }
+
+    @Test fun choosingPaperFromTheImageReaderPreservesTheSavedTextEffect() {
+        app.settings.edit().putString("textEffect", "FADE").putString("imageEffect", "NONE").apply()
+        ZipOutputStream(tmp.newFile("pages.zip").outputStream()).use { zip ->
+            for (width in listOf(40, 60)) {
+                zip.putNextEntry(ZipEntry("$width.png"))
+                Bitmap.createBitmap(width, 80, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(if (width == 40) Color.BLUE else Color.RED)
+                    compress(Bitmap.CompressFormat.PNG, 100, zip)
+                }
+                zip.closeEntry()
+            }
+        }
+        open("pages.zip").use { c ->
+            fun visibleWidth(): Int? {
+                val page = c.get().views().filterIsInstance<ZoomView>().singleOrNull() ?: return null
+                if (!page.isShown || page.width == 0) return null
+                return (page.drawable as? BitmapDrawable)?.bitmap?.width
+            }
+            await { visibleWidth() == 40 }
+            c.get().button("설정").performClick()
+            c.pause()
+            val intent = shadowOf(c.get()).nextStartedActivity
+            Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use { controller ->
+                val screen = controller.get()
+                assertTrue(screen.label("이미지 뷰어").isSelected)
+                assertTrue((screen.label("없음") as RadioButton).isChecked)
+                screen.label("종이 넘김").performClick()
+                controller.recreate()
+                assertTrue((controller.get().label("종이 넘김") as RadioButton).isChecked)
+                controller.get().label("텍스트 뷰어").performClick()
+                assertTrue((controller.get().label("페이드") as RadioButton).isChecked)
+            }
+            c.resume()
+            assertEquals(TurnEffect.FADE, app.viewerOptions().textEffect)
+            assertEquals(TurnEffect.PAPER, app.viewerOptions().imageEffect)
+            await { visibleWidth() == 40 && c.get().button("다음 페이지").isEnabled }
+            c.get().button("다음 페이지").performClick()
+            await { visibleWidth() == 60 }
+            assertEquals(1, history?.index)
+            c.get().button("이전 페이지").performClick()
+            await { visibleWidth() == 40 }
+            assertEquals(0, history?.index)
         }
     }
 

@@ -28,8 +28,10 @@ internal data class ViewerOptions(
 )
 
 internal fun Context.viewerOptions(): ViewerOptions {
-    fun effect(key: String) = TurnEffect.entries.find { it.name == settings.getString(key, null) }
-        ?: TurnEffect.SLIDE
+    fun effect(key: String): TurnEffect {
+        val saved = settings.getString(key, null)
+        return TurnEffect.entries.find { it.name == saved } ?: TurnEffect.SLIDE
+    }
     return ViewerOptions(settings.getInt("font", 18).coerceIn(12, 36),
         settings.getBoolean(PAGED, false), settings.getBoolean(WIDE, true),
         effect(TEXT_EFFECT), effect(IMAGE_EFFECT))
@@ -94,8 +96,16 @@ class SettingsActivity : LumiActivity() {
             line()
             heading(R.string.effect, 16)
             val selected = if (image) options.imageEffect else options.textEffect
-            val effects = listOf(TurnEffect.NONE, TurnEffect.SLIDE, TurnEffect.FADE)
-            full(choices(listOf(R.string.none, R.string.slide, R.string.fade), effects.indexOf(selected)) {
+            val effects = TurnEffect.entries
+            val labels = effects.map {
+                when (it) {
+                    TurnEffect.NONE -> R.string.none
+                    TurnEffect.SLIDE -> R.string.slide
+                    TurnEffect.FADE -> R.string.fade
+                    TurnEffect.PAPER -> R.string.paper_turn
+                }
+            }
+            full(choices(labels, effects.indexOf(selected)) {
                 settings.edit().putString(if (image) IMAGE_EFFECT else TEXT_EFFECT, effects[it].name).apply()
             })
         }

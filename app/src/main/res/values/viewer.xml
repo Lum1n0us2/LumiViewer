@@ -16,6 +16,7 @@
     <string name="none">없음</string>
     <string name="slide">슬라이드</string>
     <string name="fade">페이드</string>
+    <string name="paper_turn">종이 넘김</string>
     <string name="spread_number">%1$d–%2$d / %3$d</string>
     <string name="chapter_page">%1$d/%2$d장\n%3$d/%4$d쪽</string>
     <string name="chapter_seek">장 이동</string>

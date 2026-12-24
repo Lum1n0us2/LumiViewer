@@ -15,6 +15,8 @@ internal fun spreadStart(index: Int, size: Int): Int {
     return index.coerceAtLeast(0) / size * size
 }
 
+internal class FacingPages(context: Context) : LinearLayout(context)
+
 internal fun spreadView(
     context: Context,
     pages: List<Result<Drawable>>,
@@ -35,7 +37,7 @@ internal fun spreadView(
         }
     }
     if (pages.size == 1) return page(0, Gravity.CENTER_HORIZONTAL)
-    return LinearLayout(context).apply {
+    return FacingPages(context).apply {
         orientation = LinearLayout.HORIZONTAL
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         // Keep a pinch crossing the spine on the page where it began.
