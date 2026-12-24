@@ -1,0 +1,22 @@
+<resources>
+    <string name="settings">설정</string>
+    <string name="text_viewer">텍스트 뷰어</string>
+    <string name="image_viewer">이미지 뷰어</string>
+    <string name="text_mode">읽기 방식</string>
+    <string name="scroll_mode">세로 스크롤</string>
+    <string name="page_mode">페이지 넘김</string>
+    <string name="text_help">TXT와 EPUB에 적용됩니다. 페이지 모드에서는 화면 양쪽을 누르거나 좌우로 밀어 넘기세요.</string>
+    <string name="font_size">글자 크기</string>
+    <string name="font_value">%1$d sp</string>
+    <string name="wide_mode">가로 화면</string>
+    <string name="one_page">한 쪽씩 보기</string>
+    <string name="two_pages">넓을 때 양면 보기</string>
+    <string name="spread_help">가로 화면의 폭이 600dp 이상이면 같은 폴더의 이미지, ZIP 만화, PDF를 왼쪽부터 두 쪽씩 표시합니다.</string>
+    <string name="effect">페이지 전환 효과</string>
+    <string name="none">없음</string>
+    <string name="slide">슬라이드</string>
+    <string name="fade">페이드</string>
+    <string name="spread_number">%1$d–%2$d / %3$d</string>
+    <string name="chapter_page">%1$d/%2$d장\n%3$d/%4$d쪽</string>
+    <string name="chapter_seek">장 이동</string>
+</resources>

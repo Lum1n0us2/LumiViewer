@@ -6,6 +6,7 @@ import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -14,7 +15,10 @@ import android.widget.ImageView
 import kotlin.math.abs
 import kotlin.math.min
 
-class ZoomView(context: Context) : ImageView(context) {
+class ZoomView @JvmOverloads constructor(
+    context: Context,
+    private val alignment: Int = Gravity.CENTER_HORIZONTAL
+) : ImageView(context) {
     var onPage: (Int) -> Unit = {}
     var onToggle: () -> Unit = {}
 
@@ -112,9 +116,13 @@ class ZoomView(context: Context) : ImageView(context) {
         val scale = fit(image, width, height) * zoom
         val left = (width - image.intrinsicWidth * scale) / 2
         val top = (height - image.intrinsicHeight * scale) / 2
-        val limitX = (-left).coerceAtLeast(0f)
         val limitY = (-top).coerceAtLeast(0f)
-        offsetX = offsetX.coerceIn(-limitX, limitX)
+        offsetX = when {
+            left <= 0f -> offsetX.coerceIn(left, -left)
+            alignment == Gravity.END -> left
+            alignment == Gravity.START -> -left
+            else -> 0f
+        }
         offsetY = offsetY.coerceIn(-limitY, limitY)
         transform.setScale(scale, scale)
         transform.postTranslate(left + offsetX, top + offsetY)

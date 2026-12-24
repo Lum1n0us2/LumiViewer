@@ -1,0 +1,218 @@
+package io.github.lumi.viewer
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.RadioButton
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ViewerFlowTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val history get() = History(app).list().firstOrNull()
+
+    @Before fun setUp() {
+        mountTestVolume(tmp.root)
+        setAccess(true)
+    }
+
+    private fun View.descendants(): Sequence<View> = sequence {
+        yield(this@descendants)
+        if (this@descendants is ViewGroup)
+            for (i in 0 until childCount) yieldAll(getChildAt(i).descendants())
+    }
+
+    private fun Activity.views() = findViewById<View>(android.R.id.content).descendants()
+    private fun Activity.button(name: String) = views().first { it.contentDescription == name }
+    private fun Activity.label(name: String) = views().filterIsInstance<TextView>().first { it.text.toString() == name }
+    private fun Activity.images() = views().filterIsInstance<ZoomView>().count()
+    private fun Activity.seekBar() = views().filterIsInstance<SeekBar>().single()
+    private fun open(file: String, folder: String? = null) =
+        Robolectric.buildActivity(ReaderActivity::class.java, Intent(app, ReaderActivity::class.java).apply {
+            data = Uri.parse("lumi://primary/$file")
+            if (folder != null) putExtra(IMAGE_FOLDER, "lumi://primary/$folder")
+        }).setup()
+
+    private fun await(ready: () -> Boolean) {
+        repeat(400) {
+            shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
+            if (ready()) return
+            Thread.sleep(10)
+        }
+        fail("Reader did not reach the requested page")
+    }
+
+    @Test fun homeOpensSettingsAndEachViewerKeepsItsPreferences() {
+        val intent = Robolectric.buildActivity(MainActivity::class.java).setup().use {
+            it.get().button("설정").performClick()
+            shadowOf(it.get()).nextStartedActivity
+        }
+        assertEquals(SettingsActivity::class.java.name, intent.component?.className)
+        Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use { controller ->
+            val screen = controller.get()
+            assertTrue((screen.label("세로 스크롤") as RadioButton).isChecked)
+            screen.label("페이지 넘김").performClick()
+            screen.button("글자 키우기").performClick()
+            screen.label("페이드").performClick()
+            screen.label("이미지 뷰어").performClick()
+            assertTrue((screen.label("슬라이드") as RadioButton).isChecked)
+            screen.label("한 쪽씩 보기").performClick()
+            screen.label("없음").performClick()
+            controller.recreate()
+            assertTrue(controller.get().label("이미지 뷰어").isSelected)
+            assertTrue((controller.get().label("없음") as RadioButton).isChecked)
+            controller.get().label("텍스트 뷰어").performClick()
+            assertTrue((controller.get().label("페이드") as RadioButton).isChecked)
+            assertEquals(ViewerOptions(20, true, false, TurnEffect.FADE, TurnEffect.NONE), app.viewerOptions())
+        }
+    }
+
+    @Test fun textReflowsWhenReturningFromSettingsAndRestoresPage() {
+        tmp.newFile("book.txt").writeText((1..200).joinToString("\n") { "$it 번째 줄" })
+        open("book.txt").use { c ->
+            await { c.get().views().filterIsInstance<ScrollView>().any { it.height > 0 } }
+            c.get().button("설정").performClick()
+            c.pause()
+            val intent = shadowOf(c.get()).nextStartedActivity
+            Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use {
+                assertTrue(it.get().label("텍스트 뷰어").isSelected)
+                it.get().label("페이지 넘김").performClick()
+                it.get().label("없음").performClick()
+            }
+            c.resume()
+            await { c.get().views().any { it is TextPageFrame } }
+            assertTrue(c.get().seekBar().max > 1)
+            c.get().button("다음 페이지").performClick()
+            val progress = checkNotNull(history).scroll
+            assertTrue(progress > 0f)
+            assertEquals(1, c.get().seekBar().progress)
+            c.recreate()
+            await { c.get().seekBar().progress == 1 }
+            assertEquals(progress, checkNotNull(history).scroll)
+            c.get().button("이전 페이지").performClick()
+            assertEquals(0f, checkNotNull(history).scroll)
+        }
+    }
+
+    @Test fun pagingBackAcrossTextChunksOpensPreviousLastPage() {
+        app.settings.edit().putBoolean("paged", true).apply()
+        tmp.newFile("book.txt").writeText("abcdefghij\n".repeat(3000))
+        History(app).remember(Recent(Uri.parse("lumi://primary/book.txt"), "book.txt", "txt", 1, 2, 0f))
+        open("book.txt").use { c ->
+            await { c.get().views().any { it is TextPageFrame } }
+            c.get().button("이전 페이지").performClick()
+            await { history?.index == 0 && history?.scroll == 1f }
+            c.get().button("다음 페이지").performClick()
+            await { history?.index == 1 && history?.scroll == 0f }
+        }
+    }
+
+    @Test @Config(qualifiers = "w800dp-h480dp-land-mdpi")
+    fun folderImagesUseNaturalOrderAndRememberTheSelectedImage() {
+        val folder = tmp.newFolder("Books")
+        val page = Bitmap.createBitmap(60, 90, Bitmap.Config.ARGB_8888)
+        for (num in listOf(1, 10, 2)) {
+            page.eraseColor(Color.rgb(10 * num, 40, 80))
+            folder.resolve("$num.png").outputStream().use { page.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        folder.resolve("9.txt").writeText("skip")
+        open("Books/2.png", "Books").use { c ->
+            await { c.get().images() == 2 }
+            assertEquals(1, c.get().seekBar().progress)
+            await { c.get().label("1–2 / 3").width > 0 }
+            assertEquals("1.png, 1페이지", c.get().views().filterIsInstance<ZoomView>().first().contentDescription)
+            c.get().button("다음 페이지").performClick()
+            await { c.get().images() == 1 }
+            assertEquals("10.png", history?.name)
+            assertEquals("lumi://primary/Books", history?.folder.toString())
+            c.recreate()
+            await { c.get().images() == 1 }
+            assertEquals(2, c.get().seekBar().progress)
+            assertFalse(c.get().button("다음 페이지").isEnabled)
+            c.get().button("설정").performClick()
+            val intent = shadowOf(c.get()).nextStartedActivity
+            Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use {
+                assertTrue(it.get().label("이미지 뷰어").isSelected)
+            }
+        }
+        open("Books/1.png").use { c ->
+            await { c.get().images() == 1 }
+            assertFalse(c.get().seekBar().isShown)
+        }
+    }
+
+    @Test @Config(qualifiers = "w800dp-h480dp-land-mdpi")
+    fun damagedImageLeavesFacingPageReadableAndRetryRestoresPair() {
+        val folder = tmp.newFolder("Pictures")
+        val first = folder.resolve("1.png")
+        val second = folder.resolve("2.png")
+        val page = Bitmap.createBitmap(60, 90, Bitmap.Config.ARGB_8888)
+        first.outputStream().use { page.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        second.writeText("invalid image")
+        open("Pictures/1.png", "Pictures").use { c ->
+            await { c.get().images() == 1 }
+            first.copyTo(second, overwrite = true)
+            c.get().label("다시 시도").performClick()
+            await { c.get().images() == 2 }
+            RuntimeEnvironment.setQualifiers("w480dp-h800dp-port-mdpi")
+            c.recreate()
+            assertEquals(480, c.get().resources.configuration.screenWidthDp)
+            await { c.get().images() == 1 }
+            assertEquals("1.png", history?.name)
+            assertTrue(c.get().label("1 / 2").isShown)
+        }
+    }
+
+    @Test @Config(qualifiers = "w800dp-h480dp-land-mdpi")
+    fun oddZipSupportsBothSpreadsAndSinglePages() {
+        val page = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888)
+        ZipOutputStream(tmp.newFile("comic.zip").outputStream()).use { zip ->
+            for (n in 1..5) {
+                zip.putNextEntry(ZipEntry("$n.png"))
+                page.compress(Bitmap.CompressFormat.PNG, 100, zip)
+                zip.closeEntry()
+            }
+        }
+        open("comic.zip").use { c ->
+            await { c.get().images() == 2 }
+            c.get().button("다음 페이지").performClick()
+            await { history?.index == 2 }
+            assertTrue(c.get().label("3–4 / 5").isShown)
+            c.get().button("다음 페이지").performClick()
+            await { c.get().images() == 1 }
+            assertEquals(4, history?.index)
+            c.pause()
+            app.settings.edit().putBoolean("wide", false).apply()
+            c.resume()
+            await { c.get().views().filterIsInstance<TextView>().any { it.text == "5 / 5" } && c.get().images() == 1 }
+            c.get().button("이전 페이지").performClick()
+            await { history?.index == 3 }
+            assertEquals(1, c.get().images())
+        }
+    }
+}

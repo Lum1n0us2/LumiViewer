@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.view.Gravity
@@ -33,6 +34,7 @@ abstract class LumiActivity : Activity() {
         super.attachBaseContext(base.createConfigurationContext(config))
     }
 
+    @Suppress("DEPRECATION")
     fun setScreen(view: View) {
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
@@ -84,6 +86,27 @@ internal fun Context.action(title: Int, clicked: () -> Unit) = Button(this).appl
     pressable(getColor(R.color.blue), clicked)
     setPadding(dp(20), dp(14), dp(20), dp(14))
     minimumHeight = dp(56)
+}
+
+internal fun Context.tab(title: Int, clicked: () -> Unit) = Button(this).apply {
+    setText(title)
+    textSize = 16f
+    isAllCaps = false
+    stateListAnimator = null
+    elevation = 0f
+    minimumHeight = dp(52)
+    pressable(clicked = clicked)
+    setPadding(0, dp(8), 0, dp(8))
+}
+
+internal fun Button.markSelected(active: Boolean) {
+    isSelected = active
+    setTextColor(context.getColor(if (active) R.color.link else R.color.muted))
+    typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    foreground = if (active) LayerDrawable(arrayOf(ColorDrawable(context.getColor(R.color.link)))).apply {
+        setLayerHeight(0, context.dp(3))
+        setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+    } else null
 }
 
 internal fun LinearLayout.line() {

@@ -3,9 +3,6 @@ package io.github.lumi.viewer
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.LayerDrawable
-import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
@@ -36,8 +33,9 @@ class MainActivity : BrowserActivity() {
         val header = row().apply { setPadding(dp(4), 0, dp(4), 0) }
         folderTab = tab(R.string.folders) { selectTab(false) }
         recentTab = tab(R.string.recent) { selectTab(true) }
-        header.expand(folderTab)
-        header.expand(recentTab)
+        val narrow = resources.configuration.screenWidthDp < 360
+        header.addView(folderTab, LinearLayout.LayoutParams(0, WRAP_CONTENT, if (narrow) 2f else 1f))
+        header.addView(recentTab, LinearLayout.LayoutParams(0, WRAP_CONTENT, if (narrow) 3f else 1f))
         // Keep tab positions stable when search, layout or both are hidden.
         folderActions = FrameLayout(this).apply { addView(actions) }
         header.addView(folderActions, dp(96), WRAP_CONTENT)
@@ -47,6 +45,7 @@ class MainActivity : BrowserActivity() {
             settings.edit().putInt("theme", mode).apply()
             recreate()
         })
+        header.addView(settingsButton())
         page.full(header)
         page.line()
         page.expand(folders)
@@ -58,27 +57,6 @@ class MainActivity : BrowserActivity() {
         page.expand(recentScroll)
         setScreen(page)
         selectTab(state?.getBoolean("recentTab") == true)
-    }
-
-    private fun tab(title: Int, clicked: () -> Unit) = Button(this).apply {
-        setText(title)
-        textSize = 16f
-        isAllCaps = false
-        stateListAnimator = null
-        elevation = 0f
-        minimumHeight = dp(52)
-        pressable(clicked = clicked)
-        setPadding(0, dp(8), 0, dp(8))
-    }
-
-    private fun Button.markSelected(active: Boolean) {
-        isSelected = active
-        setTextColor(getColor(if (active) R.color.link else R.color.muted))
-        typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        foreground = if (active) LayerDrawable(arrayOf(ColorDrawable(getColor(R.color.link)))).apply {
-            setLayerHeight(0, dp(3))
-            setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
-        } else null
     }
 
     private fun selectTab(showHistory: Boolean) {
@@ -126,7 +104,7 @@ class MainActivity : BrowserActivity() {
         for (item in items) {
             val line = row()
             val file = column().apply {
-                pressable { open(item.uri) }
+                pressable { open(item) }
                 setPadding(0, dp(16), dp(8), dp(16))
             }
             file.full(label(item.name, 17, true).apply {
@@ -149,11 +127,9 @@ class MainActivity : BrowserActivity() {
         }
     }
 
-    private fun open(uri: Uri) {
-        if (uri.scheme == "lumi" && !hasStorageAccess()) {
-            startActivity(Intent(this, BrowserActivity::class.java).setData(uri))
-        } else {
-            startActivity(Intent(this, ReaderActivity::class.java).setData(uri))
-        }
+    private fun open(item: Recent) {
+        val screen = if (item.uri.scheme == "lumi" && !hasStorageAccess()) BrowserActivity::class.java
+            else ReaderActivity::class.java
+        startActivity(Intent(this, screen).setData(item.uri).putExtra(IMAGE_FOLDER, item.folder?.toString()))
     }
 }

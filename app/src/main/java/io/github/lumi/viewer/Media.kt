@@ -14,7 +14,6 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 class MediaBook(
@@ -36,12 +35,13 @@ class MediaBook(
     }
 
     @Synchronized
-    fun render(index: Int, width: Int, height: Int): Drawable {
+    fun render(index: Int, width: Int, height: Int, pagesPerScreen: Int = 1): Drawable {
         if (closed) throw IOException("파일이 닫혔습니다.")
         require(index in 0 until count && width > 0 && height > 0)
         if (pdf != null) {
             return pdf.openPage(index).use { page ->
-                val (w, h) = renderSize(page.width, page.height, width, height, vector = true)
+                val (w, h) = renderSize(page.width, page.height, width, height,
+                    vector = true, pagesPerScreen = pagesPerScreen)
                 val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 bitmap.eraseColor(Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -55,7 +55,7 @@ class MediaBook(
         }
         return ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
             val size = info.size
-            val (w, h) = renderSize(size.width, size.height, width, height)
+            val (w, h) = renderSize(size.width, size.height, width, height, pagesPerScreen = pagesPerScreen)
             decoder.setTargetSize(w, h)
         }
     }
@@ -84,18 +84,19 @@ internal fun renderSize(
     height: Int,
     viewportWidth: Int,
     viewportHeight: Int,
-    vector: Boolean = false
+    vector: Boolean = false,
+    pagesPerScreen: Int = 1
 ): Pair<Int, Int> {
-    require(width > 0 && height > 0)
+    require(width > 0 && height > 0 && pagesPerScreen in 1..2)
     val fitX = viewportWidth.toDouble() / width
     val fitY = viewportHeight.toDouble() / height
     // Leave room for page turns and the compressed bytes of animated images.
-    val pixels = min(6_000_000L, Runtime.getRuntime().maxMemory() / 32)
+    val pixels = min(6_000_000L, Runtime.getRuntime().maxMemory() / 32) / pagesPerScreen
     val scale = minOf(
         max(2 * min(fitX, fitY), max(fitX, fitY)),
         sqrt(pixels.toDouble() / width / height),
         8192.0 / max(width, height),
         if (vector) Double.MAX_VALUE else 1.0
     )
-    return max(1, (width * scale).roundToInt()) to max(1, (height * scale).roundToInt())
+    return max(1, (width * scale).toInt()) to max(1, (height * scale).toInt())
 }

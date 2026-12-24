@@ -141,7 +141,11 @@ open class BrowserActivity : LumiActivity() {
                     path.add(entry)
                     reload()
                 } else {
-                    startActivity(Intent(this@BrowserActivity, ReaderActivity::class.java).setData(entry.uri))
+                    val open = Intent(this@BrowserActivity, ReaderActivity::class.java).setData(entry.uri)
+                    if (entry.format in imageExtensions) {
+                        open.putExtra(IMAGE_FOLDER, path.lastOrNull()?.uri?.toString())
+                    }
+                    startActivity(open)
                 }
             }
             setOnItemLongClickListener { _, _, position, _ ->
@@ -204,7 +208,8 @@ open class BrowserActivity : LumiActivity() {
         }
         val recent = if (isLauncher) null else intent.data
         if (recent?.scheme == "lumi") {
-            startActivity(Intent(this, ReaderActivity::class.java).setData(recent))
+            startActivity(Intent(this, ReaderActivity::class.java).setData(recent)
+                .putExtra(IMAGE_FOLDER, intent.getStringExtra(IMAGE_FOLDER)))
             finish()
         } else openStorage()
     }

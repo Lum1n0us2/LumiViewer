@@ -1,6 +1,7 @@
 package io.github.lumi.viewer
 
 import android.content.Context
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -13,6 +14,8 @@ import java.io.IOException
 
 internal class OpenError(val messageId: Int) : IOException()
 
+internal const val IMAGE_FOLDER = "imageFolder"
+
 internal class Document(private val context: Context, val uri: Uri) : Closeable {
     private var descriptor: ParcelFileDescriptor? = null
     private var temporary: File? = null
@@ -24,9 +27,10 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
         private set
     lateinit var format: String
         private set
-    val count get() = media?.count ?: checkNotNull(reading).count
+    private var images = emptyList<LibraryEntry>()
+    val count get() = if (images.isNotEmpty()) images.size else media?.count ?: checkNotNull(reading).count
 
-    fun open() {
+    fun open(folder: Uri? = null) {
         val file = if (uri.scheme == "lumi") {
             val local = SharedStorage.file(context, uri)
             name = local.name
@@ -36,6 +40,34 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
         when (format) {
             "txt", "epub" -> reading = ReadingBook(file, format)
             else -> media = MediaBook(file, format, context.resources)
+        }
+        if (folder != null && format in imageExtensions) {
+            // A provider may allow opening this image but deny enumerating its parent.
+            val entries = try {
+                if (folder.scheme == "lumi") SharedStorage.list(context, folder) else Library(context).list(folder)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val siblings = entries.filter { !it.isFolder && it.format in imageExtensions }
+            if (siblings.any { it.uri == uri }) images = siblings
+        }
+    }
+
+    fun imageAt(index: Int) = images.getOrNull(index)
+
+    fun initialIndex(recent: Recent?): Int {
+        if (images.isNotEmpty()) return images.indexOfFirst { it.uri == uri }
+        return (recent?.index ?: 0).coerceIn(0, count - 1)
+    }
+
+    fun renderImage(index: Int, width: Int, height: Int, pagesPerScreen: Int): Drawable {
+        val image = imageAt(index)
+        if (image == null) return checkNotNull(media).render(index, width, height, pagesPerScreen)
+        if (image.uri == uri) return checkNotNull(media).render(0, width, height, pagesPerScreen)
+        return Document(context, image.uri).use { sibling ->
+            sibling.open()
+            require(sibling.format in imageExtensions)
+            checkNotNull(sibling.media).render(0, width, height, pagesPerScreen)
         }
     }
 
