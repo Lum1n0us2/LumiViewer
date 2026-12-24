@@ -1,0 +1,24 @@
+<resources>
+    <string name="browser">파일</string>
+    <string name="locations">연결한 폴더</string>
+    <string name="connect">폴더 연결</string>
+    <string name="connect_prompt">읽을 폴더를 선택하세요</string>
+    <string name="connect_detail">연결한 폴더는 앱에서 바로 열립니다.\n다운로드 폴더를 선택할 수 없다면\n그 안의 하위 폴더를 연결하세요.</string>
+    <string name="disconnect">연결 해제</string>
+    <string name="disconnect_confirm">‘%1$s’ 폴더의 연결과 읽기 기록을 지울까요? 원본 파일은 그대로 남습니다.</string>
+    <string name="disconnect_hint">폴더를 길게 누르면 연결을 해제할 수 있습니다.</string>
+    <string name="search">검색</string>
+    <string name="search_hint">현재 폴더에서 이름 검색</string>
+    <string name="search_close">검색 닫기</string>
+    <string name="empty_directory">표시할 폴더나 지원하는 파일이 없습니다.</string>
+    <string name="empty_search">일치하는 이름이 없습니다.</string>
+    <string name="folder_error">폴더를 읽을 수 없습니다. 저장 장치와 접근 권한을 확인한 뒤 다시 연결하세요.</string>
+    <string name="grid_view">격자로 보기</string>
+    <string name="list_view">목록으로 보기</string>
+    <string name="refresh">새로고침</string>
+    <string name="name_sort">이름순</string>
+    <string name="date_sort">최신순</string>
+    <string name="sort_action">%1$s 정렬 중, %2$s으로 전환</string>
+    <string name="folder_loading">목록을 읽고 있습니다</string>
+    <string name="no_picker">폴더 선택기를 찾을 수 없습니다.</string>
+</resources>

@@ -1,29 +1,32 @@
 name: Android prerelease
 
 on:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to publish
+        description: Version tag of the signed draft
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: prerelease-${{ inputs.tag || github.ref_name }}
+  group: prerelease-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
+  verify:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    outputs:
+      release_id: ${{ steps.draft.outputs.id }}
+      assets: ${{ steps.draft.outputs.assets }}
+    permissions:
+      contents: write # GitHub requires write access to read unpublished releases.
     steps:
       - name: Require a version tag
         run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
@@ -44,19 +47,39 @@ jobs:
               "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
               'platforms;android-35' 'build-tools;34.0.0' 'build-tools;35.0.0'
           fi
-      - name: Check and build
-        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
-      - name: Sign and verify
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: scripts/sign-preview.sh "$RELEASE_TAG"
-      - name: Publish APK and checksum
+      - name: Check the signed draft
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$RELEASE_TAG" --verify-tag --prerelease \
-            --title "LumiViewer $RELEASE_TAG" --notes-file preview-notes.md \
-            LumiViewer-*.apk LumiViewer-*.apk.sha256
+          api="repos/$GITHUB_REPOSITORY/releases"
+          apk="LumiViewer-${RELEASE_TAG#v}.apk"
+          draft=$(gh api "$api" | jq -ce --arg tag "$RELEASE_TAG" \
+            '.[] | select(.tag_name == $tag and .draft and .prerelease and (.assets | length) == 2)')
+          for file in "$apk" "$apk.sha256"; do
+            id=$(jq -er --arg file "$file" '.assets[] | select(.name == $file) | .id' <<< "$draft")
+            gh api -H 'Accept: application/octet-stream' "$api/assets/$id" > "$file"
+          done
+          scripts/verify-preview.sh "$RELEASE_TAG"
+          echo "id=$(jq -r .id <<< "$draft")" >> "$GITHUB_OUTPUT"
+          echo "assets=$(jq -c '[.assets[].id] | sort' <<< "$draft")" >> "$GITHUB_OUTPUT"
+      - name: Check and build tagged sources
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the same verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_ID: ${{ needs.verify.outputs.release_id }}
+          ASSETS: ${{ needs.verify.outputs.assets }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          gh api "$api" | jq -e --arg tag "$RELEASE_TAG" --argjson assets "$ASSETS" \
+            '.tag_name == $tag and .draft and .prerelease and ([.assets[].id] | sort) == $assets'
+          gh api --method PATCH "$api" -F draft=false -F prerelease=true --jq .html_url

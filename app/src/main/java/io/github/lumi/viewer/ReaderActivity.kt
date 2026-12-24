@@ -189,10 +189,12 @@ class ReaderActivity : LumiActivity() {
         body.removeAllViews()
         body.addView(content, MATCH_PARENT, MATCH_PARENT)
         showing = true
-        try {
-            contentResolver.takePersistableUriPermission(document.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
-            // ACTION_VIEW may grant access for this session only.
+        if (!android.provider.DocumentsContract.isTreeUri(document.uri)) {
+            try {
+                contentResolver.takePersistableUriPermission(document.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // ACTION_VIEW may grant access for this session only.
+            }
         }
         remember(fraction)
     }

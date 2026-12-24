@@ -25,18 +25,19 @@ internal class History(private val context: Context) {
         }
     }
 
-    fun remember(item: Recent) {
+    fun remember(item: Recent) = synchronized(context.settings) {
         val others = list().filterNot { it.uri == item.uri }
         save(listOf(item) + others.take(19))
         others.drop(19).forEach { release(it.uri) }
     }
 
-    fun remove(uri: Uri) {
+    fun remove(uri: Uri) = synchronized(context.settings) {
         save(list().filterNot { it.uri == uri })
         release(uri)
     }
 
     private fun release(uri: Uri) {
+        if (android.provider.DocumentsContract.isTreeUri(uri)) return
         try {
             context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) {

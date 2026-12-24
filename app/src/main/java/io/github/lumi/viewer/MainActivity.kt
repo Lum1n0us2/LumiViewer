@@ -39,7 +39,9 @@ class MainActivity : LumiActivity() {
             recreate()
         })
         page.full(header)
-        page.full(action(R.string.open, ::pickFile).apply {
+        page.full(action(R.string.open) {
+            startActivity(Intent(this, BrowserActivity::class.java))
+        }.apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             compoundDrawablePadding = dp(12)
             setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.folder, 0, 0, 0)
@@ -98,22 +100,6 @@ class MainActivity : LumiActivity() {
             recent.full(line)
             recent.line()
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun pickFile() {
-        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        }
-        startActivityForResult(picker, 1)
-    }
-
-    @Deprecated("Platform document picker callback")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 1 && resultCode == RESULT_OK) data?.data?.let { open(it) }
     }
 
     private fun open(uri: Uri) {

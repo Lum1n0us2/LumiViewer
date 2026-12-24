@@ -64,7 +64,7 @@ internal class MediaArchive(file: File) : Closeable {
 }
 
 // Compare digit runs as strings so even filenames longer than a Long sort correctly.
-private fun comparePaths(a: String, b: String): Int {
+internal fun comparePaths(a: String, b: String): Int {
     var i = 0
     var j = 0
     while (i < a.length && j < b.length) {

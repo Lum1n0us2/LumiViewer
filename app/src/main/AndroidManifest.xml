@@ -7,6 +7,7 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Lumi">
+        <activity android:name=".BrowserActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

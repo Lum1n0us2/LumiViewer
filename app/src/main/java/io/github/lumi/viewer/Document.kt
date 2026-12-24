@@ -30,12 +30,12 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
         if (uri.scheme != "content") throw OpenError(R.string.no_access)
         val resolver = context.contentResolver
         val columns = arrayOf(OpenableColumns.DISPLAY_NAME)
-        val display = resolver.query(uri, columns, null, null, null)?.use {
+        val display = resolver.query(uri, columns, null, null)?.use {
             if (it.moveToFirst() && it.columnCount > 0) it.getString(0) else null
         }
         name = display?.takeIf(String::isNotBlank) ?: context.getString(R.string.fallback_name)
-        format = name.substringAfterLast('.', "").lowercase().takeIf { it in types.values || it == "jpeg" }
-            ?: types[resolver.getType(uri)] ?: throw OpenError(R.string.unsupported)
+        format = formatFor(name, null) ?: formatFor(name, resolver.getType(uri))
+            ?: throw OpenError(R.string.unsupported)
         val file = seekableFile()
         when (format) {
             "txt", "epub" -> reading = ReadingBook(file, format)
@@ -86,6 +86,10 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
     }
 
     companion object {
+        fun formatFor(name: String, mime: String?): String? =
+            name.substringAfterLast('.', "").lowercase().takeIf { it in types.values || it == "jpeg" }
+                ?: types[mime?.lowercase()]
+
         private val types = mapOf(
             "image/jpeg" to "jpg", "image/png" to "png", "image/webp" to "webp",
             "image/gif" to "gif", "text/plain" to "txt", "application/pdf" to "pdf",

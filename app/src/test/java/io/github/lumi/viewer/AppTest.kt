@@ -42,12 +42,12 @@ class AppTest {
     private fun Activity.control(description: String) = views().first { it.contentDescription == description }
     private fun Activity.labelled(value: String) = views().filterIsInstance<TextView>().first { it.text.toString() == value }
 
-    @Test fun emptyHomeOpensSystemPickerAndSwitchesTheme() {
+    @Test fun emptyHomeOpensBrowserAndSwitchesTheme() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val home = controller.get()
         home.labelled("아직 연 파일이 없습니다")
         home.labelled("파일 열기").performClick()
-        assertEquals(Intent.ACTION_OPEN_DOCUMENT, shadowOf(home).nextStartedActivityForResult.intent.action)
+        assertEquals(BrowserActivity::class.java.name, shadowOf(home).nextStartedActivity.component?.className)
         home.control("어두운 화면으로 전환").performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(controller.get().dark)
