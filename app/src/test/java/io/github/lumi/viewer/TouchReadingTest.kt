@@ -279,6 +279,12 @@ class TouchReadingTest {
             assertEquals(Color.GREEN, rightPageColor())
             surface.drag(true) {
                 await("ZIP preview did not reveal page four while held") { rightPageColor() == Color.YELLOW }
+                // The finger is at 20% of the width. Page two still crosses
+                // page one, followed by both halves of the destination.
+                fun colorAt(percent: Int) = pixels.getPixel(pixels.width * percent / 100, pixels.height / 2)
+                assertEquals(Color.RED, colorAt(5))
+                assertEquals(Color.GREEN, colorAt(16))
+                assertEquals(Color.BLUE, colorAt(35))
                 reader.assertNumber("1–2 / 4", visible = false)
                 assertEquals(0, recent.index)
             }

@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.widget.LinearLayout
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -18,6 +19,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "mdpi")
@@ -59,6 +61,97 @@ class PaperSurfaceTest {
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+
+    private fun spread(left: Int, right: Int) = FacingPages(app).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        for (color in listOf(left, right)) {
+            addView(View(app).apply { setBackgroundColor(color) }, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+    }
+
+    // The fold changes brightness. Hue identifies which of the four pages is visible.
+    private fun Bitmap.assertPage(x: Int, color: Int) {
+        val pixel = getPixel(x, height / 2)
+        val expected = FloatArray(3)
+        val actual = FloatArray(3)
+        Color.colorToHSV(color, expected)
+        Color.colorToHSV(pixel, actual)
+        val difference = abs(expected[0] - actual[0])
+        assertTrue("At x=$x expected hue ${expected[0]}, got ${actual.toList()}",
+            actual[1] > 0.2f && minOf(difference, 360f - difference) < 15f)
+    }
+
+    @Test fun draggingForwardCarriesTheRightPageAcrossTheSpine() = checkSpreadDrag(1)
+
+    @Test fun draggingBackwardCarriesTheLeftPageAcrossTheSpine() = checkSpreadDrag(-1)
+
+    private fun checkSpreadDrag(direction: Int) {
+        val current = spread(Color.RED, Color.GREEN)
+        val target = spread(Color.BLUE, Color.YELLOW)
+        setPage(current)
+        val resting = render()
+        surface.prepare = { requested, ready ->
+            assertEquals(direction, requested)
+            requests++
+            ready(PagePreview(target) {
+                commits++
+                setPage(target)
+            })
+            true
+        }
+
+        // Mirror x positions around the spine when moving to the previous spread.
+        fun x(percent: Int) = surface.width * (if (direction > 0) percent else 100 - percent) / 100
+        val stationary = if (direction > 0) Color.RED else Color.GREEN
+        val turning = if (direction > 0) Color.GREEN else Color.RED
+        val revealedNearSpine = if (direction > 0) Color.BLUE else Color.YELLOW
+        val revealedOutside = if (direction > 0) Color.YELLOW else Color.BLUE
+
+        send(MotionEvent.ACTION_DOWN, x(95))
+        send(MotionEvent.ACTION_MOVE, x(50), 100)
+        val halfway = render()
+        halfway.assertPage(x(20), stationary)
+        halfway.assertPage(x(36), turning)
+        halfway.assertPage(x(48), turning)
+        halfway.assertPage(x(52), revealedOutside)
+        idle()
+        assertTrue(halfway.sameAs(render()))
+
+        send(MotionEvent.ACTION_MOVE, x(40), 1200)
+        val crossed = render()
+        crossed.assertPage(x(14), stationary)
+        crossed.assertPage(x(29), turning)
+        crossed.assertPage(x(38), turning)
+        crossed.assertPage(x(42), revealedNearSpine)
+        crossed.assertPage(x(47), revealedNearSpine)
+        crossed.assertPage(x(80), revealedOutside)
+        idle()
+        assertTrue(crossed.sameAs(render()))
+        send(MotionEvent.ACTION_MOVE, x(50), 2300)
+        assertTrue(halfway.sameAs(render()))
+        assertSame(current, surface.getChildAt(0))
+        assertEquals(0, commits)
+        send(MotionEvent.ACTION_CANCEL, x(50), 2400)
+        idle()
+        assertTrue(resting.sameAs(render()))
+        assertEquals(1, requests)
+        assertEquals(0, commits)
+
+        send(MotionEvent.ACTION_DOWN, x(95))
+        send(MotionEvent.ACTION_MOVE, x(40), 100)
+        assertTrue(crossed.sameAs(render()))
+        assertEquals(0, commits)
+        send(MotionEvent.ACTION_UP, x(40), 200)
+        idle()
+        assertEquals(2, requests)
+        assertEquals(1, commits)
+        assertSame(target, surface.getChildAt(0))
+        render().apply {
+            assertPage(100, Color.BLUE)
+            assertPage(300, Color.YELLOW)
+        }
+    }
 
     @Test fun paperTracksTheFingerHoldsStillAndReversesWithoutCommitting() {
         send(MotionEvent.ACTION_DOWN, 390)

@@ -116,16 +116,47 @@ class PaperTurnTest {
         }
     }
 
-    @Test fun spreadShowsFrontAndBackInReadingOrderInBothDirections() {
+    @Test fun automaticSpreadTurnsKeepThePrintedFaceAcrossTheSpine() {
         val one = spread(Color.RED, Color.GREEN)
         val two = spread(Color.BLUE, Color.YELLOW)
-        fun samples(image: Bitmap) = listOf(18, 120, 280, 382).map { image.getPixel(it, 300) }
+        // Sample outside the moving shadows, including both sides of the spine.
+        fun samples(image: Bitmap) = listOf(18, 140, 260, 382).map { image.getPixel(it, 300) }
         val front = listOf(Color.RED, Color.RED, Color.GREEN, Color.YELLOW)
         val back = listOf(Color.RED, Color.BLUE, Color.YELLOW, Color.YELLOW)
         assertEquals(front, samples(frame(one, two, 1, 0.25f)))
+        assertEquals(listOf(Color.RED, Color.GREEN, Color.YELLOW, Color.YELLOW),
+            samples(frame(one, two, 1, 0.5f)))
         assertEquals(back, samples(frame(one, two, 1, 0.75f)))
         assertEquals(back, samples(frame(two, one, -1, 0.25f)))
+        assertEquals(listOf(Color.RED, Color.RED, Color.BLUE, Color.YELLOW),
+            samples(frame(two, one, -1, 0.5f)))
         assertEquals(front, samples(frame(two, one, -1, 0.75f)))
+    }
+
+    @Test fun spreadPrintBendsWithoutShrinkingAtTheFreeEdgeAndCastsAShadowPastIt() {
+        val ink = Paint().apply { color = Color.BLACK }
+        val old = spread(Color.RED, Color.WHITE)
+        old.removeViewAt(1)
+        old.addView(object : View(app) {
+            override fun onDraw(canvas: Canvas) {
+                canvas.drawColor(Color.WHITE)
+                canvas.drawRect(0f, 50f, width.toFloat(), 55f, ink)
+                canvas.drawRect(width - 22f, 260f, width - 12f, 340f, ink)
+            }
+        }, LinearLayout.LayoutParams(0, -1, 1f))
+        val target = spread(Color.WHITE, Color.WHITE)
+        for (edge in listOf(240, 202, 200, 198, 160, 120)) {
+            val image = frame(old, target, 1, 1f - edge / 400f)
+            fun lineAt(x: Int) = (0..60).first { Color.red(image.getPixel(x, it)) < 80 }
+            assertTrue(lineAt(edge - 30) < lineAt(edge - 2) - 5)
+            val marker = (edge - 26 until edge).filter { Color.red(image.getPixel(it, 300)) < 80 }
+            assertTrue(marker.first() in edge - 23..edge - 21)
+            assertTrue(marker.size in 9..11)
+            val shadow = (edge..edge + 25).map { Color.red(image.getPixel(it, 300)) }
+            assertTrue(shadow.distinct().size > 10)
+            assertTrue(shadow.zipWithNext().all { (near, far) -> near <= far })
+            assertEquals(255, shadow.last())
+        }
     }
 
     @Test fun singleLastPageDoesNotHaveAnArtificialBinding() {

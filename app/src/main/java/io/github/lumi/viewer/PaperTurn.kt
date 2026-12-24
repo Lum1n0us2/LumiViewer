@@ -37,11 +37,9 @@ internal class PaperTurn private constructor(
     private val shine = Paint().apply {
         shader = LinearGradient(0f, 0f, 1f, 0f, 0xffffffff.toInt(), 0x00ffffff, Shader.TileMode.CLAMP)
     }
-    // A single previous page unfolds over the old one. In a spread only the
-    // destination page on the other side of the spine moves.
+    // Only a backwards, single-page turn needs a separate destination snapshot.
     private val reverse by lazy(LazyThreadSafetyMode.NONE) {
-        if (paired) (content as FacingPages).getChildAt(if (side > 0) 0 else 1).snapshot(pixelLimit() / 2)
-        else content.snapshot(pixelLimit())
+        content.snapshot(pixelLimit())
     }
     private var progress = 0f
 
@@ -90,35 +88,70 @@ internal class PaperTurn private constructor(
             canvas.drawBitmap(front, null, bounds, texture)
             return
         }
-        val pageWidth = if (paired) width * 0.5f else width.toFloat()
-        val spine = if (paired) pageWidth else 0f
-        val back = if (paired) fraction >= 0.5f else side < 0
+        if (paired) {
+            drawSpread(canvas, fraction)
+            return
+        }
+        val pageWidth = width.toFloat()
+        val back = side < 0
         val paper = if (back) {
             if (content.width == 0 || content.height == 0) {
                 canvas.drawBitmap(front, null, bounds, texture)
                 return
             }
             val image = reverse ?: return
-            val save = canvas.save()
-            if (paired) {
-                if (side > 0) canvas.clipRect(0f, 0f, spine, height.toFloat())
-                else canvas.clipRect(spine, 0f, width.toFloat(), height.toFloat())
-            }
             canvas.drawBitmap(front, null, bounds, texture)
-            canvas.restoreToCount(save)
             image
         } else front
 
-        val direction = if (back) -side else side
-        val folded = (if (back) 1.0 - fraction else fraction.toDouble()) * (if (paired) 2 else 1)
+        val folded = if (back) 1.0 - fraction else fraction.toDouble()
         val visible = if (dragging) 1.0 - folded else projectedWidth(folded)
-        val edge = drawSheet(canvas, paper, direction, spine, pageWidth, visible, paired && !back)
+        val edge = drawSingle(canvas, paper, visible)
         val lift = sin(PI * fraction).toFloat()
         val shadow = minOf(pageWidth * 0.14f, resources.displayMetrics.density * 52f)
-        gradient(canvas, shade, edge, direction * shadow * (0.35f + 0.65f * lift), 94f * lift)
-        gradient(canvas, shine, edge, -direction * pageWidth * 0.025f, 42f * lift)
-        gradient(canvas, shade, spine, direction * pageWidth * 0.075f, 58f * lift)
-        if (paired) gradient(canvas, shade, spine, -direction * pageWidth * 0.045f, 32f * lift)
+        gradient(canvas, shade, edge, shadow * (0.35f + 0.65f * lift), 94f * lift)
+        gradient(canvas, shine, edge, -pageWidth * 0.025f, 42f * lift)
+        gradient(canvas, shade, 0f, pageWidth * 0.075f, 58f * lift)
+    }
+
+    // Follow the same printed face all the way across the spread. The destination
+    // is already underneath, so the free edge can pass the spine without a swap.
+    private fun drawSpread(canvas: Canvas, progress: Float) {
+        val half = width * 0.5f
+        val edge = width * (if (side > 0) 1f - progress else progress)
+        // Keep the stationary page pixel-aligned right up to the crease. Bending
+        // even its last strip in the mesh would make the covered text shimmer.
+        val save = canvas.save()
+        if (side > 0) canvas.clipRect(0f, 0f, minOf(half, edge), height.toFloat())
+        else canvas.clipRect(maxOf(half, edge), 0f, width.toFloat(), height.toFloat())
+        canvas.drawBitmap(front, null, bounds, texture)
+        canvas.restoreToCount(save)
+
+        // Measured from the free edge, x(t) = t - bend*t^4. Its slope at the
+        // fold reaches zero at bend=1/4. Further travel rolls paper underneath
+        // instead of squeezing the entire printed page into the remaining space.
+        val bend = minOf(2f * progress, MAX_BEND)
+        val length = minOf(1f, (1f - progress) / (1f - MAX_BEND / 2f))
+        val span = side * half * length
+        val fold = edge - span * (1f - bend)
+        val lift = sqrt(minOf(progress * 2f, 1f)) * minOf(1f, length * 3f)
+        val rise = minOf(height * 0.052f, context.dp(21).toFloat()) * lift
+        val strips = 2 * STRIPS
+        val bottom = (strips + 1) * 2
+        for (i in 0..strips) {
+            val column = if (side > 0) strips - i else i
+            // Collapse everything beyond the visible part of the turning page
+            // onto the fold, using the original spread without a bitmap copy.
+            val t = (i / (STRIPS * length)).coerceAtMost(1f)
+            val x = edge - span * t * (1f - bend * t * t * t)
+            setColumn(column, bottom, x, -rise * 4f * t * (1f - t))
+        }
+        canvas.drawBitmapMesh(front, strips, 1, vertices, 0, null, 0, texture)
+        val shadow = minOf(width * 0.058f, context.dp(56).toFloat())
+        val strength = minOf(bend / MAX_BEND, (1f - progress) * 10f)
+        gradient(canvas, shade, edge, side * shadow, 105f * strength)
+        gradient(canvas, shade, fold, -side * shadow * 0.28f, 44f * strength)
+        gradient(canvas, shade, fold, side * minOf(shadow * 0.16f, half * length * 0.2f), 36f * strength)
     }
 
     private fun bend(turn: Double, lift: Double) = minOf(1.05 * lift, (PI / 2 - turn) * 0.92)
@@ -131,8 +164,7 @@ internal class PaperTurn private constructor(
 
     // Project a cylindrical section anchored at the binding. Arc length follows the
     // original sheet, so letters compress at the fold and open out toward the free edge.
-    private fun drawSheet(canvas: Canvas, bitmap: Bitmap, direction: Int, spine: Float,
-                          pageWidth: Float, visible: Double, includeFlatPage: Boolean): Float {
+    private fun drawSingle(canvas: Canvas, bitmap: Bitmap, visible: Double): Float {
         // Once the sheet is curved, let it slip behind the spine. This keeps the
         // outer letters legible even with only a sliver of the page left in view.
         val phase = minOf(0.38, (1.0 - visible) * 1.35)
@@ -140,17 +172,14 @@ internal class PaperTurn private constructor(
         val lift = sin(phase * PI)
         val bend = bend(turn, lift)
         val shift = visible - projectedWidth(phase)
-        val strips = if (includeFlatPage) 2 * STRIPS else STRIPS
-        val bottom = (strips + 1) * 2
-        val start = if (includeFlatPage) STRIPS else 0
+        val bottom = (STRIPS + 1) * 2
         val initial = sin(turn + bend)
         val rim = cos(bend)
         // Bound the apparent lift on tall phones so the first line stays inside its margin.
         val projection = minOf(height * 0.5, 180.0 * resources.displayMetrics.density)
-        var edge = spine
-        for (i in 0..strips) {
-            val column = if (direction > 0) i else strips - i
-            val u = (i - start).toDouble() / STRIPS
+        var edge = 0f
+        for (i in 0..STRIPS) {
+            val u = i.toDouble() / STRIPS
             var inset = 0f
             val x = if (u <= 0.0 || bend < 0.00001) {
                 if (u <= 0.0) u else u * cos(turn)
@@ -162,15 +191,19 @@ internal class PaperTurn private constructor(
                 (initial - sin(turn + angle)) / (2 * bend)
             }
             val projected = if (u <= 0.0) u else (x + shift).coerceAtLeast(0.0)
-            edge = spine + direction * pageWidth * projected.toFloat()
-            val top = column * 2
-            vertices[top] = edge
-            vertices[top + 1] = inset
-            vertices[bottom + top] = edge
-            vertices[bottom + top + 1] = height - inset
+            edge = width * projected.toFloat()
+            setColumn(i, bottom, edge, inset)
         }
-        if (visible > 0.0) canvas.drawBitmapMesh(bitmap, strips, 1, vertices, 0, null, 0, texture)
+        if (visible > 0.0) canvas.drawBitmapMesh(bitmap, STRIPS, 1, vertices, 0, null, 0, texture)
         return edge
+    }
+
+    private fun setColumn(column: Int, bottom: Int, x: Float, inset: Float) {
+        val top = column * 2
+        vertices[top] = x
+        vertices[top + 1] = inset
+        vertices[bottom + top] = x
+        vertices[bottom + top + 1] = height - inset
     }
 
     private fun gradient(canvas: Canvas, paint: Paint, x: Float, extent: Float, alpha: Float) {
@@ -184,6 +217,7 @@ internal class PaperTurn private constructor(
 
     companion object {
         private const val STRIPS = 64
+        private const val MAX_BEND = 0.25f
 
         fun capture(previous: View, content: View, direction: Int): PaperTurn? {
             val snapshot = previous.snapshot(pixelLimit()) ?: return null
