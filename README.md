@@ -6,4 +6,4 @@
 - **사용** · 홈에서 **파일 열기**를 누르거나 파일 관리자의 **연결 앱**에서 LumiViewer를 선택하세요.
 - **개발** · JDK 17과 Android SDK 35에서 `./gradlew testDebugUnitTest lintDebug assembleDebug`를 실행하세요.
 
-[버전별 기능과 지원 범위](LumiViewer.md)
+[버전별 기능과 지원 범위](LumiViewer.md) · [0.1.0 검증 결과와 서명 안내](docs/0.1.0-report.md)
