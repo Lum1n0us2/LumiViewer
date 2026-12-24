@@ -4,7 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag of the signed draft
+        description: Version tag of the draft
+        required: true
+        type: string
+      apk_blob:
+        description: Git blob ID of the locally signed APK
+        required: true
+        type: string
+      checksum:
+        description: SHA-256 of the signed APK
         required: true
         type: string
 
@@ -22,14 +30,13 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ inputs.tag }}
-    outputs:
-      release_id: ${{ steps.draft.outputs.id }}
-      assets: ${{ steps.draft.outputs.assets }}
-    permissions:
-      contents: write # GitHub requires write access to read unpublished releases.
+      APK_BLOB: ${{ inputs.apk_blob }}
+      CHECKSUM: ${{ inputs.checksum }}
     steps:
-      - name: Require a version tag
-        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - name: Require a version tag and digests
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$APK_BLOB" =~ ^[0-9a-f]{40}$ && "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]]
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
@@ -47,22 +54,15 @@ jobs:
               "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
               'platforms;android-35' 'build-tools;34.0.0' 'build-tools;35.0.0'
           fi
-      - name: Check the signed draft
-        id: draft
+      - name: Check the signed APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          api="repos/$GITHUB_REPOSITORY/releases"
           apk="LumiViewer-${RELEASE_TAG#v}.apk"
-          draft=$(gh api "$api" | jq -ce --arg tag "$RELEASE_TAG" \
-            '.[] | select(.tag_name == $tag and .draft and .prerelease and (.assets | length) == 2)')
-          for file in "$apk" "$apk.sha256"; do
-            id=$(jq -er --arg file "$file" '.assets[] | select(.name == $file) | .id' <<< "$draft")
-            gh api -H 'Accept: application/octet-stream' "$api/assets/$id" > "$file"
-          done
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/git/blobs/$APK_BLOB" > "$apk"
+          echo "$CHECKSUM  $apk" > "$apk.sha256"
           scripts/verify-preview.sh "$RELEASE_TAG"
-          echo "id=$(jq -r .id <<< "$draft")" >> "$GITHUB_OUTPUT"
-          echo "assets=$(jq -c '[.assets[].id] | sort' <<< "$draft")" >> "$GITHUB_OUTPUT"
       - name: Check and build tagged sources
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
 
@@ -72,14 +72,25 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Publish the same verified draft
+      - name: Attach the verified APK and publish the draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
-          RELEASE_ID: ${{ needs.verify.outputs.release_id }}
-          ASSETS: ${{ needs.verify.outputs.assets }}
+          APK_BLOB: ${{ inputs.apk_blob }}
+          CHECKSUM: ${{ inputs.checksum }}
         run: |
-          api="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
-          gh api "$api" | jq -e --arg tag "$RELEASE_TAG" --argjson assets "$ASSETS" \
-            '.tag_name == $tag and .draft and .prerelease and ([.assets[].id] | sort) == $assets'
-          gh api --method PATCH "$api" -F draft=false -F prerelease=true --jq .html_url
+          api="repos/$GITHUB_REPOSITORY/releases"
+          apk="LumiViewer-${RELEASE_TAG#v}.apk"
+          draft=$(gh api "$api" | jq -er --arg tag "$RELEASE_TAG" \
+            '.[] | select(.tag_name == $tag and .draft and .prerelease and (.assets | length) == 0) | .id')
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/git/blobs/$APK_BLOB" > "$apk"
+          echo "$CHECKSUM  $apk" > "$apk.sha256"
+          sha256sum -c "$apk.sha256"
+          gh release upload "$RELEASE_TAG" "$apk" "$apk.sha256" --repo "$GITHUB_REPOSITORY"
+          sum=$(sha256sum "$apk.sha256" | cut -d' ' -f1)
+          gh api "$api/$draft" | jq -e --arg apk "$apk" --arg hash "$CHECKSUM" --arg sum "$sum" \
+            '.draft and .prerelease and (.assets | length) == 2 and
+             any(.assets[]; .name == $apk and .digest == ("sha256:" + $hash)) and
+             any(.assets[]; .name == ($apk + ".sha256") and .digest == ("sha256:" + $sum))'
+          gh api --method PATCH "$api/$draft" -F draft=false -F prerelease=true --jq .html_url
