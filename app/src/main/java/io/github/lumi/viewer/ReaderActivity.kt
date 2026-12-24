@@ -56,6 +56,7 @@ open class ReaderActivity : LumiActivity() {
     private val paged get() = options.paged && document.reading != null
     private val seekInChapter get() = paged && document.count == 1
     private var opened = false
+    private var controlsVisible = false
     private var showing = false
     private var loading = false
     private var pendingFraction = 0f
@@ -68,8 +69,8 @@ open class ReaderActivity : LumiActivity() {
             Uri.parse(savedInstanceState.getString("image")) else documentUri ?: return finish()
         document = Document(applicationContext, uri)
         options = viewerOptions()
-        val layout = column()
-        header = row().apply { setPadding(dp(4), dp(4), dp(4), dp(4)) }
+        controlsVisible = savedInstanceState?.getBoolean("controlsVisible") ?: false
+        header = row()
         header.addView(icon(R.drawable.back, getString(R.string.back)) { finish() })
         filename = label("", 16, true).apply {
             maxLines = 1
@@ -83,7 +84,6 @@ open class ReaderActivity : LumiActivity() {
         header.addView(larger)
         val configure = settingsButton { document.media != null }.apply { visibility = GONE }
         header.addView(configure)
-        layout.full(header)
         body = PaperSurface(this)
         body.cancelRequest = {
             if (!loading) {
@@ -91,11 +91,7 @@ open class ReaderActivity : LumiActivity() {
                 request?.cancel(false)
             }
         }
-        layout.expand(body)
-        footer = row().apply {
-            visibility = GONE
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-        }
+        footer = row()
         previous = icon(R.drawable.previous, getString(R.string.previous)) { step(-1) }
         next = icon(R.drawable.next, getString(R.string.next)) { step(1) }
         position = label("", 14).apply { typeface = Typeface.MONOSPACE }
@@ -119,8 +115,8 @@ open class ReaderActivity : LumiActivity() {
         footer.expand(slider)
         footer.addView(position)
         footer.addView(next)
-        layout.full(footer)
-        setScreen(layout)
+        val layout = setReaderScreen(body, header, footer)
+        setControls(controlsVisible)
         val folder = imageFolder
         load({ document.open(folder) }, { recreate() }) {
             opened = true
@@ -131,10 +127,10 @@ open class ReaderActivity : LumiActivity() {
                 larger.visibility = VISIBLE
                 updateFontButtons()
             }
-            if (document.count > 1 || paged) footer.visibility = VISIBLE
+            setControls(controlsVisible)
             val last = history.list().firstOrNull { it.uri == uri }
             index = document.initialIndex(last)
-            // Reserve space for the controls before measuring a page.
+            // Wait for the full reading area, including the display cutout insets.
             body.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
                 override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
                     oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
@@ -145,7 +141,6 @@ open class ReaderActivity : LumiActivity() {
                         spread = spreadSize(options.wide, layout.width, layout.height, density, document.count)
                     if (paged)
                         textColumns = spreadSize(options.textWide, layout.width, layout.height, density)
-                    // Let the footer finish its own layout before setting the page counter.
                     main.post {
                         if (!isFinishing && !isDestroyed) render(last?.scroll ?: 0f)
                     }
@@ -153,6 +148,20 @@ open class ReaderActivity : LumiActivity() {
             })
             body.requestLayout()
         }
+    }
+
+    private fun setControls(visible: Boolean) {
+        controlsVisible = visible
+        header.visibility = if (visible) VISIBLE else GONE
+        footer.visibility = if (visible && opened && (document.count > 1 || paged)) VISIBLE else GONE
+        window.showReaderBars(visible)
+    }
+
+    private fun toggleControls() = setControls(!controlsVisible)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::body.isInitialized) window.showReaderBars(controlsVisible)
     }
 
     override fun onResume() {
@@ -171,6 +180,7 @@ open class ReaderActivity : LumiActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("controlsVisible", controlsVisible)
         if (opened) document.imageAt(index)?.let { outState.putString("image", it.uri.toString()) }
         super.onSaveInstanceState(outState)
     }
@@ -357,11 +367,7 @@ open class ReaderActivity : LumiActivity() {
                 images
             }) { drawables ->
                 val image = spreadView(this, drawables, { document.imageAt(it)?.name ?: document.name },
-                    first, ::step, { errorPanel(it, retry) }) {
-                    val hide = header.visibility == VISIBLE
-                    header.visibility = if (hide) GONE else VISIBLE
-                    footer.visibility = if (hide || document.count == 1) GONE else VISIBLE
-                }
+                    first, ::step, { errorPanel(it, retry) }, ::toggleControls)
                 ReaderPage(image, page)
             }
         }
@@ -377,6 +383,7 @@ open class ReaderActivity : LumiActivity() {
 
     private fun setGestureMode() {
         body.prepare = if (effect() == TurnEffect.PAPER) ::preview else null
+        body.onCenterTap = if (document.reading != null) ::toggleControls else null
     }
 
     private fun show(page: ReaderPage, direction: Int) {
@@ -446,8 +453,8 @@ open class ReaderActivity : LumiActivity() {
     }
 
     private fun showError(error: Throwable, retry: () -> Unit) {
-        header.visibility = VISIBLE
-        if (slider.max > 0 && filename.text.isNotEmpty()) footer.visibility = VISIBLE
+        setControls(true)
+        body.onCenterTap = null
         body.showPage(errorPanel(error, retry), 0, TurnEffect.NONE)
     }
 

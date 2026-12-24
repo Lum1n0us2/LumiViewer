@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Looper
@@ -50,6 +51,7 @@ class ViewerFlowTest {
 
     private fun Activity.views() = findViewById<View>(android.R.id.content).descendants()
     private fun Activity.button(name: String) = views().first { it.contentDescription == name }
+        .also { assertTrue("Expected a visible control: $name", it.isShown) }
     private fun Activity.label(name: String) = views().filterIsInstance<TextView>().first { it.text.toString() == name }
     private fun Activity.images() = views().filterIsInstance<ZoomView>().count()
     private fun Activity.seekBar() = views().filterIsInstance<SeekBar>().single()
@@ -66,6 +68,78 @@ class ViewerFlowTest {
             Thread.sleep(10)
         }
         fail("Reader did not reach the requested page")
+    }
+
+    private fun ReaderActivity.assertReaderLayout(controls: Boolean, navigation: Boolean) {
+        val content = findViewById<View>(android.R.id.content)
+        val surface = views().filterIsInstance<PaperSurface>().single()
+        assertEquals(content.width, surface.width)
+        assertEquals(content.height, surface.height)
+        assertEquals(controls, views().single { it.contentDescription == getString(R.string.settings) }.isShown)
+        assertEquals(navigation, seekBar().isShown)
+    }
+
+    @Test fun fullscreenScrollKeepsPositionAndEachNewOpeningStartsWithoutControls() {
+        tmp.newFile("scroll.txt").writeText("스크롤 위치 확인\n".repeat(100))
+        repeat(2) {
+            open("scroll.txt").use { c ->
+                val reader = c.get()
+                fun scroll() = reader.views().filterIsInstance<ScrollView>().singleOrNull()
+                await { scroll()?.isLaidOut == true }
+                reader.assertReaderLayout(false, false)
+                val view = checkNotNull(scroll())
+                view.scrollTo(0, 220)
+                reader.tapReaderCenter()
+                reader.assertReaderLayout(true, false)
+                assertEquals(220, view.scrollY)
+                assertSame(view, scroll())
+                // Close with the toolbar showing. A fresh reader starts in full screen.
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "w800dp-h480dp-land-mdpi")
+    fun epubCenterTapOverlaysBothToolbarsWithoutRepaginatingOrTurning() {
+        app.settings.edit().putBoolean("paged", true).apply()
+        epub(tmp.newFile("pages.epub"), (1..100).joinToString("") { "<p>문단 $it</p>" })
+        open("pages.epub").use { c ->
+            val reader = c.get()
+            fun leaves() = reader.views().filterIsInstance<TextPageFrame>().filter { it.isLaidOut }.toList()
+            await { leaves().size == 2 }
+            val original = leaves()
+            val height = original.first().height
+            val saved = checkNotNull(history)
+            reader.assertReaderLayout(false, false)
+            for (visible in listOf(true, false)) {
+                reader.tapReaderCenter()
+                reader.assertReaderLayout(visible, visible)
+                assertEquals(original, leaves())
+                assertEquals(height, leaves().first().height)
+                assertEquals(saved, history)
+            }
+        }
+    }
+
+    @Test fun singleImageKeepsZoomWhenTogglingToolsAndHasNoPageBar() {
+        tmp.newFile("image.png").outputStream().use {
+            Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        open("image.png").use { c ->
+            val reader = c.get()
+            fun image() = reader.views().filterIsInstance<ZoomView>().singleOrNull()
+            await { image()?.isLaidOut == true }
+            reader.assertReaderLayout(false, false)
+            val page = checkNotNull(image())
+            assertTrue(page.performAccessibilityAction(android.R.id.button1, null))
+            assertFalse(page.canTurnPage)
+            val zoomed = Matrix(page.imageMatrix)
+            for (visible in listOf(true, false)) {
+                reader.tapReaderCenter()
+                reader.assertReaderLayout(visible, false)
+                assertSame(page, image())
+                assertEquals(zoomed, page.imageMatrix)
+            }
+        }
     }
 
     @Test fun homeOpensSettingsAndEachViewerKeepsItsPreferences() {
@@ -113,6 +187,7 @@ class ViewerFlowTest {
                 .flatMap { it.descendants() }.filterIsInstance<TextView>()
                 .firstOrNull { it.isShown && it.width > 0 }?.text?.toString()
             await { visibleText()?.startsWith("기록 1\n") == true }
+            c.get().tapReaderCenter()
             val first = visibleText()
             c.get().button("다음 페이지").performClick()
             await { visibleText()?.let { it.isNotBlank() && it != first } == true }
@@ -143,6 +218,7 @@ class ViewerFlowTest {
                 return (page.drawable as? BitmapDrawable)?.bitmap?.width
             }
             await { visibleWidth() == 40 }
+            c.get().tapReaderCenter()
             c.get().button("설정").performClick()
             c.pause()
             val intent = shadowOf(c.get()).nextStartedActivity
@@ -173,6 +249,7 @@ class ViewerFlowTest {
         tmp.newFile("book.txt").writeText((1..200).joinToString("\n") { "$it 번째 줄" })
         open("book.txt").use { c ->
             await { c.get().views().filterIsInstance<ScrollView>().any { it.height > 0 } }
+            c.get().tapReaderCenter()
             c.get().button("설정").performClick()
             c.pause()
             val intent = shadowOf(c.get()).nextStartedActivity
@@ -202,6 +279,7 @@ class ViewerFlowTest {
         History(app).remember(Recent(Uri.parse("lumi://primary/book.txt"), "book.txt", "txt", 1, 2, 0f))
         open("book.txt").use { c ->
             await { c.get().views().any { it is TextPageFrame } }
+            c.get().tapReaderCenter()
             c.get().button("이전 페이지").performClick()
             await { history?.index == 0 && history?.scroll == 1f }
             c.get().button("다음 페이지").performClick()
@@ -220,6 +298,7 @@ class ViewerFlowTest {
         folder.resolve("9.txt").writeText("skip")
         open("Books/2.png", "Books").use { c ->
             await { c.get().images() == 2 }
+            c.get().tapReaderCenter()
             assertEquals(1, c.get().seekBar().progress)
             await { c.get().label("1–2 / 3").width > 0 }
             assertEquals("1.png, 1페이지", c.get().views().filterIsInstance<ZoomView>().first().contentDescription)
@@ -239,6 +318,8 @@ class ViewerFlowTest {
         }
         open("Books/1.png").use { c ->
             await { c.get().images() == 1 }
+            c.get().tapReaderCenter()
+            assertTrue(c.get().button("설정").isShown)
             assertFalse(c.get().seekBar().isShown)
         }
     }
@@ -261,6 +342,7 @@ class ViewerFlowTest {
             assertEquals(480, c.get().resources.configuration.screenWidthDp)
             await { c.get().images() == 1 }
             assertEquals("1.png", history?.name)
+            if (!c.get().seekBar().isShown) c.get().tapReaderCenter()
             assertTrue(c.get().label("1 / 2").isShown)
         }
     }
@@ -277,6 +359,7 @@ class ViewerFlowTest {
         }
         open("comic.zip").use { c ->
             await { c.get().images() == 2 }
+            c.get().tapReaderCenter()
             c.get().button("다음 페이지").performClick()
             await { history?.index == 2 }
             assertTrue(c.get().label("3–4 / 5").isShown)

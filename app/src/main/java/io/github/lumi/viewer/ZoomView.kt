@@ -189,7 +189,8 @@ class ZoomView @JvmOverloads constructor(
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "도구 모음 전환"))
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,
+            context.getString(R.string.toggle_controls)))
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(android.R.id.button1, if (zoom > 1f) "화면에 맞추기" else "확대"))
     }
 

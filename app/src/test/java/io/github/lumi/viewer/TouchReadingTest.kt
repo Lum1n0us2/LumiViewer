@@ -75,8 +75,11 @@ class TouchReadingTest {
 
     private fun ReaderActivity.views() = findViewById<View>(android.R.id.content).nodes()
     private fun ReaderActivity.seek() = views().filterIsInstance<SeekBar>().single()
-    private fun ReaderActivity.hasNumber(value: String) =
-        views().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == value }
+    private fun ReaderActivity.assertNumber(value: String, visible: Boolean) {
+        val label = views().filterIsInstance<TextView>().single { it.text.toString() == value }
+        assertEquals("Page counter $value", visible, label.isShown)
+        assertEquals("Seek bar at $value", visible, seek().isShown)
+    }
 
     private fun ReaderActivity.textPages() = views().filterIsInstance<TextPageFrame>()
         .filter { it.isShown && it.width > 0 }.toList()
@@ -171,10 +174,13 @@ class TouchReadingTest {
             val surface = reader.spread()
             val first = reader.textPages()
             val original = first.joinToString("") { it.body() }
+            assertFalse(reader.seek().isShown)
+            reader.tapReaderCenter()
             val count = reader.views().filterIsInstance<TextView>()
-                .first { it.text.startsWith("1–2 / ") }.text.toString().substringAfterLast(' ').toInt()
+                .first { it.isShown && it.text.startsWith("1–2 / ") }.text.toString().substringAfterLast(' ').toInt()
             assertTrue(count >= 4)
-            assertTrue(reader.hasNumber("1–2 / $count"))
+            reader.assertNumber("1–2 / $count", visible = true)
+            reader.tapReaderCenter()
             assertTrue(original.startsWith("Line 001\n"))
             val rest = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888)
             val preview = Bitmap.createBitmap(rest.width, rest.height, rest.config!!)
@@ -184,7 +190,7 @@ class TouchReadingTest {
                     surface.render(preview)
                     assertFalse("A held drag must draw the paper preview", rest.sameAs(preview))
                     assertEquals(first, reader.textPages())
-                    assertTrue(reader.hasNumber("1–2 / $count"))
+                    reader.assertNumber("1–2 / $count", visible = false)
                     assertEquals(0, reader.seek().progress)
                 }
                 if (release != Release.TURN) {
@@ -192,17 +198,20 @@ class TouchReadingTest {
                     assertTrue("The preview must disappear on cancellation", rest.sameAs(preview))
                 }
             }
-            assertTrue(reader.hasNumber("3–4 / $count"))
+            reader.tapReaderCenter()
+            reader.assertNumber("3–4 / $count", visible = true)
             assertEquals(2, reader.seek().progress)
             assertTrue(recent.scroll > 0f)
             val second = reader.textPages().joinToString("") { it.body() }
             assertTrue(lines(100).startsWith(original + second))
             assertTrue(second.isNotEmpty())
+            reader.tapReaderCenter()
             surface.drag(false) {
-                assertTrue(reader.hasNumber("3–4 / $count"))
+                reader.assertNumber("3–4 / $count", visible = false)
                 assertEquals(2, reader.seek().progress)
             }
-            assertTrue(reader.hasNumber("1–2 / $count"))
+            reader.tapReaderCenter()
+            reader.assertNumber("1–2 / $count", visible = true)
             assertEquals(original, reader.textPages().joinToString("") { it.body() })
             assertEquals(0f, recent.scroll)
         }
@@ -222,11 +231,12 @@ class TouchReadingTest {
         open("odd.txt").use { controller ->
             val reader = controller.get()
             val surface = reader.spread()
-            assertTrue(reader.hasNumber("1–2 / 5"))
+            reader.assertNumber("1–2 / 5", visible = false)
             surface.drag(true)
-            assertTrue(reader.hasNumber("3–4 / 5"))
+            reader.assertNumber("3–4 / 5", visible = false)
             surface.drag(true)
-            assertTrue(reader.hasNumber("5 / 5"))
+            reader.tapReaderCenter()
+            reader.assertNumber("5 / 5", visible = true)
             assertTrue(reader.textPages().single().body().endsWith(text.substringAfterLast('\n')))
             assertFalse(reader.views().first { it.contentDescription == "다음 페이지" }.isEnabled)
             assertEquals(1f, recent.scroll)
@@ -238,6 +248,7 @@ class TouchReadingTest {
             await("Last text page was not restored") { portrait.textPages().size == 1 }
             assertEquals(480, portrait.resources.configuration.screenWidthDp)
             assertFalse(portrait.textPages().single().parent is FacingPages)
+            assertTrue(portrait.seek().isShown)
             assertEquals(portrait.seek().max, portrait.seek().progress)
             assertTrue(portrait.textPages().single().body().endsWith(text.substringAfterLast('\n')))
         }
@@ -268,11 +279,12 @@ class TouchReadingTest {
             assertEquals(Color.GREEN, rightPageColor())
             surface.drag(true) {
                 await("ZIP preview did not reveal page four while held") { rightPageColor() == Color.YELLOW }
-                assertTrue(reader.hasNumber("1–2 / 4"))
+                reader.assertNumber("1–2 / 4", visible = false)
                 assertEquals(0, recent.index)
             }
             assertEquals(2, recent.index)
-            assertTrue(reader.hasNumber("3–4 / 4"))
+            reader.tapReaderCenter()
+            reader.assertNumber("3–4 / 4", visible = true)
             assertEquals(Color.YELLOW, rightPageColor())
         }
     }

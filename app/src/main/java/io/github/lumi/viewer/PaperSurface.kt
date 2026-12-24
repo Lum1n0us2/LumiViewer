@@ -5,10 +5,12 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import kotlin.math.abs
@@ -20,6 +22,44 @@ internal class PagePreview(val view: View, val commit: () -> Unit)
 internal class PaperSurface(context: Context) : FrameLayout(context) {
     var prepare: ((Int, (PagePreview) -> Unit) -> Boolean)? = null
     var cancelRequest: () -> Unit = {}
+    var onCenterTap: (() -> Unit)? = null
+        set(value) {
+            field = value
+            importantForAccessibility = if (value == null) IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+
+    // Observe taps without taking selection or scrolling away from the text views.
+    private val taps by lazy(LazyThreadSafetyMode.NONE) {
+        GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            private var eligible = false
+
+            override fun onDown(e: MotionEvent): Boolean {
+                eligible = e.x in width * 0.25f..width * 0.75f && !hasSelection()
+                return true
+            }
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (!eligible || !isAttachedToWindow || hasSelection()) return false
+                onCenterTap?.invoke()
+                return true
+            }
+        })
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (onCenterTap != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction(
+            AccessibilityNodeInfo.ACTION_CLICK, context.getString(R.string.toggle_controls)))
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        if (action == AccessibilityNodeInfo.ACTION_CLICK && onCenterTap != null) {
+            onCenterTap?.invoke()
+            return true
+        }
+        return super.performAccessibilityAction(action, arguments)
+    }
 
     private class Drag(val direction: Int) {
         var preview: PagePreview? = null
@@ -44,6 +84,7 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val tap = onCenterTap != null && taps.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 finishTurn()
@@ -92,7 +133,7 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
                 }
             }
         }
-        return super.dispatchTouchEvent(event) || tracker != null
+        return super.dispatchTouchEvent(event) || tracker != null || tap
     }
 
     private fun begin(event: MotionEvent, direction: Int) {
