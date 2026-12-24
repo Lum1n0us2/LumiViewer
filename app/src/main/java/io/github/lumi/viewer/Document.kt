@@ -1,0 +1,96 @@
+package io.github.lumi.viewer
+
+import android.content.Context
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.system.Os
+import android.system.OsConstants
+import java.io.Closeable
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+
+internal class OpenError(val messageId: Int) : IOException()
+
+internal class Document(private val context: Context, val uri: Uri) : Closeable {
+    private var descriptor: ParcelFileDescriptor? = null
+    private var temporary: File? = null
+    var media: MediaBook? = null
+        private set
+    var reading: ReadingBook? = null
+        private set
+    lateinit var name: String
+        private set
+    lateinit var format: String
+        private set
+    val count get() = media?.count ?: checkNotNull(reading).count
+
+    fun open() {
+        if (uri.scheme != "content") throw OpenError(R.string.no_access)
+        val resolver = context.contentResolver
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME)
+        val display = resolver.query(uri, columns, null, null, null)?.use {
+            if (it.moveToFirst() && it.columnCount > 0) it.getString(0) else null
+        }
+        name = display?.takeIf(String::isNotBlank) ?: context.getString(R.string.fallback_name)
+        format = name.substringAfterLast('.', "").lowercase().takeIf { it in types.values || it == "jpeg" }
+            ?: types[resolver.getType(uri)] ?: throw OpenError(R.string.unsupported)
+        val file = seekableFile()
+        when (format) {
+            "txt", "epub" -> reading = ReadingBook(file, format)
+            else -> media = MediaBook(file, format, context.resources)
+        }
+    }
+
+    private fun seekableFile(): File {
+        val fd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw OpenError(R.string.no_access)
+        descriptor = fd
+        val direct = File("/proc/self/fd/${fd.fd}")
+        // Some providers return pipes, or deny opening the descriptor a second time.
+        val canReopen = runCatching {
+            Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
+            FileInputStream(direct).use { it.channel.size() > 0 }
+        }.getOrDefault(false)
+        if (canReopen) return direct
+
+        val local = File.createTempFile("document-", ".tmp", context.cacheDir)
+        temporary = local
+        val available = android.os.StatFs(context.cacheDir.path).availableBytes - 32L * 1024 * 1024
+        ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->
+            descriptor = null
+            local.outputStream().buffered().use { output ->
+                val bytes = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    if (Thread.interrupted()) throw InterruptedException()
+                    val n = input.read(bytes)
+                    if (n < 0) break
+                    total += n
+                    if (total > available) throw OpenError(R.string.no_space)
+                    output.write(bytes, 0, n)
+                }
+            }
+        }
+        return local
+    }
+
+    override fun close() {
+        try {
+            media?.close()
+            reading?.close()
+        } finally {
+            descriptor?.close()
+            temporary?.delete()
+        }
+    }
+
+    companion object {
+        private val types = mapOf(
+            "image/jpeg" to "jpg", "image/png" to "png", "image/webp" to "webp",
+            "image/gif" to "gif", "text/plain" to "txt", "application/pdf" to "pdf",
+            "application/zip" to "zip", "application/x-zip-compressed" to "zip",
+            "application/epub+zip" to "epub"
+        )
+    }
+}

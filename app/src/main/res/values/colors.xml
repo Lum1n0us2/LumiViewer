@@ -1,0 +1,9 @@
+<resources>
+    <color name="paper">#FFFFFF</color>
+    <color name="ink">#1A1A1A</color>
+    <color name="muted">#4A4A4A</color>
+    <color name="rule">#D9DCE1</color>
+    <color name="blue">#0066FF</color>
+    <color name="link">#005BDF</color>
+    <bool name="light_bar">true</bool>
+</resources>

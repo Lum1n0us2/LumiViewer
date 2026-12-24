@@ -1,0 +1,192 @@
+package io.github.lumi.viewer
+
+import android.content.Context
+import android.graphics.Matrix
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
+import android.os.Bundle
+import android.view.GestureDetector
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.ImageView
+import kotlin.math.abs
+import kotlin.math.min
+
+class ZoomView(context: Context) : ImageView(context) {
+    var onPage: (Int) -> Unit = {}
+    var onToggle: () -> Unit = {}
+
+    private val transform = Matrix()
+    private var zoom = 1f
+    private var offsetX = 0f
+    private var offsetY = 0f
+    private var visibleToUser = false
+    private var pageGesture = false
+    private var startX = 0f
+    private var startY = 0f
+    private val swipeDistance = 48f * resources.displayMetrics.density
+
+    private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            zoomTo(zoom * detector.scaleFactor, detector.focusX, detector.focusY)
+            return true
+        }
+    }).apply { isQuickScaleEnabled = false }
+
+    private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent) = true
+
+        override fun onSingleTapConfirmed(e: MotionEvent) = performClick()
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            pageGesture = false
+            toggleZoom(e.x, e.y)
+            return true
+        }
+
+        override fun onScroll(
+            e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float
+        ): Boolean {
+            if (zoom > 1f && !pinch.isInProgress) {
+                panBy(-distanceX, -distanceY)
+            }
+            return true
+        }
+    }).apply { setIsLongpressEnabled(false) }
+
+    init {
+        scaleType = ScaleType.MATRIX
+        contentDescription = "페이지"
+        isFocusable = true
+        isClickable = true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        onToggle()
+        return true
+    }
+
+    override fun setImageDrawable(drawable: Drawable?) {
+        (this.drawable as? Animatable)?.stop()
+        super.setImageDrawable(drawable)
+        if (visibleToUser) (drawable as? Animatable)?.start()
+        zoom = 1f
+        offsetX = 0f
+        offsetY = 0f
+        updateTransform()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        visibleToUser = isVisible
+        val animation = drawable as? Animatable ?: return
+        if (isVisible) animation.start() else animation.stop()
+    }
+
+    override fun onDetachedFromWindow() {
+        visibleToUser = false
+        (drawable as? Animatable)?.stop()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val image = drawable ?: return
+        if (oldw > 0 && oldh > 0 && image.intrinsicWidth > 0 && image.intrinsicHeight > 0) {
+            val ratio = fit(image, w, h) / fit(image, oldw, oldh)
+            offsetX *= ratio
+            offsetY *= ratio
+        }
+        updateTransform()
+    }
+
+    private fun fit(image: Drawable, w: Int, h: Int) =
+        min(w.toFloat() / image.intrinsicWidth, h.toFloat() / image.intrinsicHeight)
+
+    private fun updateTransform() {
+        val image = drawable ?: return
+        if (width <= 0 || height <= 0 || image.intrinsicWidth <= 0 || image.intrinsicHeight <= 0) return
+        val scale = fit(image, width, height) * zoom
+        val left = (width - image.intrinsicWidth * scale) / 2
+        val top = (height - image.intrinsicHeight * scale) / 2
+        val limitX = (-left).coerceAtLeast(0f)
+        val limitY = (-top).coerceAtLeast(0f)
+        offsetX = offsetX.coerceIn(-limitX, limitX)
+        offsetY = offsetY.coerceIn(-limitY, limitY)
+        transform.setScale(scale, scale)
+        transform.postTranslate(left + offsetX, top + offsetY)
+        imageMatrix = transform
+    }
+
+    private fun panBy(dx: Float, dy: Float) {
+        offsetX += dx
+        offsetY += dy
+        updateTransform()
+    }
+
+    private fun zoomTo(target: Float, x: Float, y: Float) {
+        val bounded = target.coerceIn(1f, 6f)
+        val ratio = bounded / zoom
+        offsetX = offsetX * ratio + (x - width / 2f) * (1f - ratio)
+        offsetY = offsetY * ratio + (y - height / 2f) * (1f - ratio)
+        zoom = bounded
+        updateTransform()
+    }
+
+    private fun toggleZoom(x: Float, y: Float) = zoomTo(if (zoom > 1f) 1f else 2.5f, x, y)
+
+    // GestureDetector calls performClick only after it rules out a double tap.
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isEnabled) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pageGesture = zoom == 1f
+                startX = event.x
+                startY = event.y
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> pageGesture = false
+        }
+        pinch.onTouchEvent(event)
+        taps.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP && pageGesture) {
+            val dx = event.x - startX
+            if (abs(dx) >= swipeDistance && abs(dx) > abs(event.y - startY) * 1.5f) {
+                onPage(if (dx < 0) 1 else -1)
+            }
+        }
+        return true
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS -> zoomTo(zoom * 2, width / 2f, height / 2f)
+            KeyEvent.KEYCODE_MINUS -> zoomTo(zoom / 2, width / 2f, height / 2f)
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                val delta = if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                if (zoom == 1f) onPage(delta) else panBy(-delta * width / 4f, 0f)
+            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (zoom == 1f) return super.onKeyDown(keyCode, event)
+                panBy(0f, if (keyCode == KeyEvent.KEYCODE_DPAD_UP) height / 4f else -height / 4f)
+            }
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        return true
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "도구 모음 전환"))
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(android.R.id.button1, if (zoom > 1f) "화면에 맞추기" else "확대"))
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (action != android.R.id.button1) return super.performAccessibilityAction(action, arguments)
+        toggleZoom(width / 2f, height / 2f)
+        return true
+    }
+}
