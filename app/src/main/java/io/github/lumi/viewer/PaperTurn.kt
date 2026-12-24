@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// This view lives only in the reader overlay. The real destination stays interactive beneath it.
+// The reader draws the destination first. This layer adds the moving sheet and its shadows.
 @SuppressLint("ViewConstructor")
 internal class PaperTurn private constructor(
     private val front: Bitmap,
@@ -37,10 +37,11 @@ internal class PaperTurn private constructor(
     private val shine = Paint().apply {
         shader = LinearGradient(0f, 0f, 1f, 0f, 0xffffffff.toInt(), 0x00ffffff, Shader.TileMode.CLAMP)
     }
-    // The back of a right-hand sheet is the next spread's left page. Wait for
-    // layout and make at most one capture attempt, even under memory pressure.
+    // A single previous page unfolds over the old one. In a spread only the
+    // destination page on the other side of the spine moves.
     private val reverse by lazy(LazyThreadSafetyMode.NONE) {
-        (content as FacingPages).getChildAt(if (side > 0) 0 else 1).snapshot(pixelLimit() / 2)
+        if (paired) (content as FacingPages).getChildAt(if (side > 0) 0 else 1).snapshot(pixelLimit() / 2)
+        else content.snapshot(pixelLimit())
     }
     private var progress = 0f
 
@@ -75,6 +76,14 @@ internal class PaperTurn private constructor(
     }
 
     internal fun drawFrame(canvas: Canvas, fraction: Float) {
+        drawTurn(canvas, fraction, dragging = false)
+    }
+
+    internal fun drawDrag(canvas: Canvas, fraction: Float) {
+        drawTurn(canvas, fraction, dragging = true)
+    }
+
+    private fun drawTurn(canvas: Canvas, fraction: Float, dragging: Boolean) {
         if (fraction >= 1f) return
         bounds.set(0, 0, width, height)
         if (fraction <= 0f) {
@@ -82,25 +91,28 @@ internal class PaperTurn private constructor(
             return
         }
         val pageWidth = if (paired) width * 0.5f else width.toFloat()
-        val spine = if (paired) pageWidth else if (side > 0) 0f else width.toFloat()
-        val back = paired && fraction >= 0.5f
+        val spine = if (paired) pageWidth else 0f
+        val back = if (paired) fraction >= 0.5f else side < 0
         val paper = if (back) {
+            if (content.width == 0 || content.height == 0) {
+                canvas.drawBitmap(front, null, bounds, texture)
+                return
+            }
             val image = reverse ?: return
             val save = canvas.save()
-            if (side > 0) canvas.clipRect(0f, 0f, spine, height.toFloat())
-            else canvas.clipRect(spine, 0f, width.toFloat(), height.toFloat())
+            if (paired) {
+                if (side > 0) canvas.clipRect(0f, 0f, spine, height.toFloat())
+                else canvas.clipRect(spine, 0f, width.toFloat(), height.toFloat())
+            }
             canvas.drawBitmap(front, null, bounds, texture)
             canvas.restoreToCount(save)
             image
         } else front
 
         val direction = if (back) -side else side
-        val phase = when {
-            back -> (1f - fraction) * 2f
-            paired -> fraction * 2f
-            else -> fraction
-        }
-        val edge = drawSheet(canvas, paper, direction, spine, pageWidth, phase, paired && !back)
+        val folded = (if (back) 1.0 - fraction else fraction.toDouble()) * (if (paired) 2 else 1)
+        val visible = if (dragging) 1.0 - folded else projectedWidth(folded)
+        val edge = drawSheet(canvas, paper, direction, spine, pageWidth, visible, paired && !back)
         val lift = sin(PI * fraction).toFloat()
         val shadow = minOf(pageWidth * 0.14f, resources.displayMetrics.density * 52f)
         gradient(canvas, shade, edge, direction * shadow * (0.35f + 0.65f * lift), 94f * lift)
@@ -109,13 +121,25 @@ internal class PaperTurn private constructor(
         if (paired) gradient(canvas, shade, spine, -direction * pageWidth * 0.045f, 32f * lift)
     }
 
+    private fun bend(turn: Double, lift: Double) = minOf(1.05 * lift, (PI / 2 - turn) * 0.92)
+
+    private fun projectedWidth(phase: Double): Double {
+        val turn = phase * PI / 2
+        val bend = bend(turn, sin(phase * PI))
+        return cos(turn) * if (bend < 0.00001) 1.0 else sin(bend) / bend
+    }
+
     // Project a cylindrical section anchored at the binding. Arc length follows the
     // original sheet, so letters compress at the fold and open out toward the free edge.
     private fun drawSheet(canvas: Canvas, bitmap: Bitmap, direction: Int, spine: Float,
-                          pageWidth: Float, phase: Float, includeFlatPage: Boolean): Float {
+                          pageWidth: Float, visible: Double, includeFlatPage: Boolean): Float {
+        // Once the sheet is curved, let it slip behind the spine. This keeps the
+        // outer letters legible even with only a sliver of the page left in view.
+        val phase = minOf(0.38, (1.0 - visible) * 1.35)
         val turn = phase * PI / 2
         val lift = sin(phase * PI)
-        val bend = minOf(1.05 * lift, (PI / 2 - turn) * 0.92)
+        val bend = bend(turn, lift)
+        val shift = visible - projectedWidth(phase)
         val strips = if (includeFlatPage) 2 * STRIPS else STRIPS
         val bottom = (strips + 1) * 2
         val start = if (includeFlatPage) STRIPS else 0
@@ -137,14 +161,15 @@ internal class PaperTurn private constructor(
                 inset = (-projection * depth / (1 - depth)).toFloat()
                 (initial - sin(turn + angle)) / (2 * bend)
             }
-            edge = spine + direction * pageWidth * x.toFloat()
+            val projected = if (u <= 0.0) u else (x + shift).coerceAtLeast(0.0)
+            edge = spine + direction * pageWidth * projected.toFloat()
             val top = column * 2
             vertices[top] = edge
             vertices[top + 1] = inset
             vertices[bottom + top] = edge
             vertices[bottom + top + 1] = height - inset
         }
-        if (phase < 1f) canvas.drawBitmapMesh(bitmap, strips, 1, vertices, 0, null, 0, texture)
+        if (visible > 0.0) canvas.drawBitmapMesh(bitmap, strips, 1, vertices, 0, null, 0, texture)
         return edge
     }
 

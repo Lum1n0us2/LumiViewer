@@ -119,19 +119,16 @@ internal class TextPageFrame @JvmOverloads constructor(
             event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout() || hasSelection()) return 0
         val dx = event.x - startX
         val dy = event.y - startY
+        val spread = parent as? FacingPages
+        val tapX = if (spread != null) left + startX else startX
+        val fullWidth = spread?.width ?: width
         return when {
             abs(dx) >= swipeDistance && abs(dx) > 1.5f * abs(dy) -> if (dx < 0) 1 else -1
             moved || abs(dx) > slop || abs(dy) > slop -> 0
-            startX < width * 0.25f -> -1
-            startX > width * 0.75f -> 1
+            tapX < fullWidth * 0.25f -> -1
+            tapX > fullWidth * 0.75f -> 1
             else -> 0
         }
-    }
-
-    private fun View.hasSelection(): Boolean = when (this) {
-        is TextView -> hasSelection()
-        is ViewGroup -> (0 until childCount).any { getChildAt(it).hasSelection() }
-        else -> false
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -144,4 +141,10 @@ internal class TextPageFrame @JvmOverloads constructor(
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) onPage(step)
         return true
     }
+}
+
+internal fun View.hasSelection(): Boolean = when (this) {
+    is TextView -> hasSelection()
+    is ViewGroup -> (0 until childCount).any { getChildAt(it).hasSelection() }
+    else -> false
 }

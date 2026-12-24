@@ -13,7 +13,6 @@ import android.view.View.GONE
 import android.view.View.VISIBLE
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -40,7 +39,7 @@ open class ReaderActivity : LumiActivity() {
     private lateinit var document: Document
     private lateinit var header: LinearLayout
     private lateinit var footer: LinearLayout
-    private lateinit var body: FrameLayout
+    private lateinit var body: PaperSurface
     private lateinit var filename: TextView
     private lateinit var smaller: View
     private lateinit var larger: View
@@ -53,6 +52,7 @@ open class ReaderActivity : LumiActivity() {
     private var pages = emptyList<ReadingChapter>()
     private var pageIndex = 0
     private var spread = 1
+    private var textColumns = 1
     private val paged get() = options.paged && document.reading != null
     private val seekInChapter get() = paged && document.count == 1
     private var opened = false
@@ -84,7 +84,13 @@ open class ReaderActivity : LumiActivity() {
         val configure = settingsButton { document.media != null }.apply { visibility = GONE }
         header.addView(configure)
         layout.full(header)
-        body = FrameLayout(this)
+        body = PaperSurface(this)
+        body.cancelRequest = {
+            if (!loading) {
+                generation++
+                request?.cancel(false)
+            }
+        }
         layout.expand(body)
         footer = row().apply {
             visibility = GONE
@@ -134,10 +140,11 @@ open class ReaderActivity : LumiActivity() {
                     oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
                     if (v.width <= 0 || v.height <= 0) return
                     v.removeOnLayoutChangeListener(this)
-                    if (document.media != null) {
-                        spread = spreadSize(options.wide, layout.width, layout.height,
-                            resources.displayMetrics.density, document.count)
-                    }
+                    val density = resources.displayMetrics.density
+                    if (document.media != null)
+                        spread = spreadSize(options.wide, layout.width, layout.height, density, document.count)
+                    if (paged)
+                        textColumns = spreadSize(options.textWide, layout.width, layout.height, density)
                     // Let the footer finish its own layout before setting the page counter.
                     main.post {
                         if (!isFinishing && !isDestroyed) render(last?.scroll ?: 0f)
@@ -153,10 +160,14 @@ open class ReaderActivity : LumiActivity() {
         if (!::options.isInitialized) return
         val updated = viewerOptions()
         val reflow = if (document.reading != null)
-            updated.paged != options.paged || updated.font != options.font
+            updated.paged != options.paged || updated.font != options.font ||
+                (updated.paged && updated.textWide != options.textWide)
         else updated.wide != options.wide ||
             (updated.imageEffect == TurnEffect.PAPER && options.imageEffect != TurnEffect.PAPER)
-        if (opened && reflow) recreate() else options = updated
+        if (opened && reflow) recreate() else {
+            options = updated
+            if (showing) setGestureMode()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -189,9 +200,11 @@ open class ReaderActivity : LumiActivity() {
     }
 
     private fun step(direction: Int) {
+        body.finishTurn()
         if (!opened || (paged && loading)) return
-        if (paged && pageIndex + direction in pages.indices) {
-            displayPage(pageIndex + direction, direction)
+        val leaf = pageIndex + direction * textColumns
+        if (paged && leaf in pages.indices) {
+            show(textPage(index, pages, leaf), direction)
             return
         }
         val target = spreadStart(index, spread) + direction * spread
@@ -201,8 +214,12 @@ open class ReaderActivity : LumiActivity() {
     }
 
     private fun seek(value: Int) {
+        body.finishTurn()
         if (seekInChapter) {
-            if (value in pages.indices && value != pageIndex) displayPage(value, value.compareTo(pageIndex))
+            val first = spreadStart(value, textColumns)
+            if (first in pages.indices && first != pageIndex)
+                show(textPage(index, pages, first), first.compareTo(pageIndex))
+            slider.progress = pageIndex
         } else if (value in 0 until document.count && index != value) {
             val direction = spreadStart(value, spread).compareTo(spreadStart(index, spread))
             index = value
@@ -213,8 +230,14 @@ open class ReaderActivity : LumiActivity() {
 
     private fun showNumber(value: Int) {
         val first = spreadStart(value, spread)
+        val firstLeaf = if (seekInChapter) spreadStart(value, textColumns) else pageIndex
+        val pair = textColumns == 2 && firstLeaf < pages.lastIndex
         position.text = when {
-            seekInChapter -> getString(R.string.page_number, value + 1, pages.size.coerceAtLeast(1))
+            seekInChapter && pair ->
+                getString(R.string.spread_number, firstLeaf + 1, firstLeaf + 2, pages.size)
+            seekInChapter -> getString(R.string.page_number, firstLeaf + 1, pages.size.coerceAtLeast(1))
+            paged && value == index && pair ->
+                getString(R.string.chapter_spread, value + 1, document.count, pageIndex + 1, pageIndex + 2, pages.size)
             paged && value == index && pages.isNotEmpty() ->
                 getString(R.string.chapter_page, value + 1, document.count, pageIndex + 1, pages.size)
             spread == 2 && first + 1 < document.count ->
@@ -226,37 +249,85 @@ open class ReaderActivity : LumiActivity() {
     private fun updateControls() {
         val first = spreadStart(index, spread)
         previous.available(first > 0 || pageIndex > 0)
-        next.available(first + spread < document.count || pageIndex < pages.lastIndex)
+        next.available(first + spread < document.count || pageIndex + textColumns < pages.size)
         slider.contentDescription = getString(if (paged && !seekInChapter) R.string.chapter_seek else R.string.position)
-        slider.max = if (seekInChapter) pages.lastIndex.coerceAtLeast(0) else document.count - 1
+        slider.max = if (seekInChapter) spreadStart(pages.lastIndex, textColumns) else document.count - 1
         slider.isEnabled = slider.max > 0
         slider.progress = if (seekInChapter) pageIndex else index
         showNumber(slider.progress)
     }
 
+    private class ReaderPage(
+        val view: View,
+        val index: Int,
+        val parts: List<ReadingChapter> = emptyList(),
+        val leaf: Int = 0,
+        val fraction: Float = 0f
+    )
+
     private fun render(fraction: Float = 0f, direction: Int = 0) {
-        val page = index
+        body.finishTurn(false)
         pendingFraction = fraction
         scroll = null
         showing = false
         pages = emptyList()
         pageIndex = 0
         updateControls()
-        val width = body.width
+        readPage(index, fraction, direction)
+    }
+
+    private fun preview(direction: Int, ready: (PagePreview) -> Unit): Boolean {
+        if (!showing || loading || effect() != TurnEffect.PAPER) return false
+        val target = pageIndex + direction * textColumns
+        if (paged && target in pages.indices) {
+            val page = textPage(index, pages, target)
+            ready(PagePreview(page.view) { show(page, 0) })
+            return true
+        }
+        val adjacent = spreadStart(index, spread) + direction * spread
+        if (adjacent !in 0 until document.count) return false
+        readPage(adjacent, if (paged && direction < 0) 1f else 0f, direction, ready)
+        return true
+    }
+
+    // Preview and ordinary navigation share the same decoding and pagination path.
+    // Only show() replaces the reader state, so a cancelled drag needs no rollback.
+    private fun readPage(page: Int, fraction: Float, direction: Int, preview: ((PagePreview) -> Unit)? = null) {
+        val width = body.width.coerceAtLeast(1)
         val height = body.height
         val reading = document.reading
-        val retry = { render(fraction) }
+        val retry = {
+            index = page
+            render(fraction)
+        }
+        fun <T> read(task: () -> T, bind: (T) -> ReaderPage) {
+            load(task, retry, preview != null, { error ->
+                if (preview == null) showError(error, retry)
+                else preview(PagePreview(errorPanel(error, retry)) {
+                    index = page
+                    showing = false
+                    pages = emptyList()
+                    pageIndex = 0
+                    filename.text = document.imageAt(page)?.name ?: document.name
+                    updateControls()
+                    showError(error, retry)
+                })
+            }) {
+                val result = bind(it)
+                if (preview == null) show(result, direction)
+                else preview(PagePreview(result.view) { show(result, 0) })
+            }
+        }
         val font = options.font
         if (reading != null && paged) {
-            load({ reading.chapter(page).paginate(this, font, width, height) }, retry) { parts ->
-                pages = parts
-                displayPage((fraction.coerceIn(0f, 1f) * parts.lastIndex).roundToInt(), direction)
+            val columnWidth = width / textColumns
+            read({ reading.chapter(page).paginate(this, font, columnWidth, height) }) { parts ->
+                textPage(page, parts, (fraction.coerceIn(0f, 1f) * parts.lastIndex).roundToInt())
             }
         } else if (reading != null) {
-            load({ reading.chapter(page) }, retry) { chapter ->
+            read({ reading.chapter(page) }) { chapter ->
                 val content = ScrollView(this)
                 content.addView(chapter.view(this, font), MATCH_PARENT, WRAP_CONTENT)
-                scroll = content
                 content.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
                     override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
                                                  oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
@@ -264,14 +335,14 @@ open class ReaderActivity : LumiActivity() {
                         content.scrollTo(0, (scrollRange(content) * fraction).toInt())
                     }
                 })
-                display(content, fraction, direction)
+                ReaderPage(content, page, fraction = fraction)
             }
         } else {
             val first = spreadStart(page, spread)
             val size = minOf(spread, document.count - first)
             val software = options.imageEffect == TurnEffect.PAPER
-            filename.text = document.imageAt(page)?.name ?: document.name
-            load({
+            if (preview == null) filename.text = document.imageAt(page)?.name ?: document.name
+            read({
                 val images = List(size) { offset ->
                     try {
                         Result.success(document.renderImage(first + offset,
@@ -284,30 +355,40 @@ open class ReaderActivity : LumiActivity() {
                 // Keep a readable page available even if its facing page is damaged.
                 if (images.none { it.isSuccess }) images.first().getOrThrow()
                 images
-            }, retry) { drawables ->
+            }) { drawables ->
                 val image = spreadView(this, drawables, { document.imageAt(it)?.name ?: document.name },
                     first, ::step, { errorPanel(it, retry) }) {
                     val hide = header.visibility == VISIBLE
                     header.visibility = if (hide) GONE else VISIBLE
                     footer.visibility = if (hide || document.count == 1) GONE else VISIBLE
                 }
-                display(image, 0f, direction)
+                ReaderPage(image, page)
             }
         }
     }
 
-    private fun displayPage(target: Int, direction: Int) {
-        pageIndex = target
-        val content = TextPageFrame(this, ::step).apply {
-            addView(pages[target].pageView(this@ReaderActivity, options.font), MATCH_PARENT, MATCH_PARENT)
-        }
-        updateControls()
-        display(content, scrollFraction(), direction)
+    private fun textPage(chapter: Int, parts: List<ReadingChapter>, target: Int): ReaderPage {
+        val first = spreadStart(target, textColumns)
+        val view = textSpreadView(this, parts, first, textColumns, options.font, ::step)
+        return ReaderPage(view, chapter, parts, first, first.toFloat() / parts.lastIndex.coerceAtLeast(1))
     }
 
-    private fun display(content: View, fraction: Float, direction: Int) {
-        val effect = if (document.reading != null) options.textEffect else options.imageEffect
-        body.showPage(content, direction, effect)
+    private fun effect() = if (document.reading != null) options.textEffect else options.imageEffect
+
+    private fun setGestureMode() {
+        body.prepare = if (effect() == TurnEffect.PAPER) ::preview else null
+    }
+
+    private fun show(page: ReaderPage, direction: Int) {
+        index = page.index
+        pages = page.parts
+        pageIndex = page.leaf
+        pendingFraction = page.fraction
+        scroll = page.view as? ScrollView
+        filename.text = document.imageAt(index)?.name ?: document.name
+        updateControls()
+        body.showPage(page.view, direction, effect())
+        setGestureMode()
         showing = true
         if (!triedPersistingAccess && document.uri.scheme == "content" &&
             !android.provider.DocumentsContract.isTreeUri(document.uri)) {
@@ -318,7 +399,7 @@ open class ReaderActivity : LumiActivity() {
                 // ACTION_VIEW may grant access for this session only.
             }
         }
-        remember(fraction)
+        remember(page.fraction)
     }
 
     private fun scrollRange(view: ScrollView) = (view.getChildAt(0).height - view.height).coerceAtLeast(0)
@@ -338,9 +419,12 @@ open class ReaderActivity : LumiActivity() {
         history.remember(record)
     }
 
-    private fun <T> load(task: () -> T, retry: () -> Unit, done: (T) -> Unit) {
+    private fun <T> load(
+        task: () -> T, retry: () -> Unit, preview: Boolean = false,
+        failed: (Throwable) -> Unit = { showError(it, retry) }, done: (T) -> Unit
+    ) {
         val token = ++generation
-        loading = true
+        loading = !preview
         request?.cancel(false)
         if (body.childCount == 0) {
             body.addView(label(getString(R.string.loading)).apply {
@@ -355,7 +439,7 @@ open class ReaderActivity : LumiActivity() {
             main.post {
                 if (!isDestroyed && !isFinishing && generation == token) {
                     loading = false
-                    result.fold(done) { error -> showError(error, retry) }
+                    result.fold(done, failed)
                 }
             }
         }
@@ -387,6 +471,7 @@ open class ReaderActivity : LumiActivity() {
     }
 
     override fun onPause() {
+        if (::body.isInitialized) body.finishTurn()
         if (showing) remember(scrollFraction())
         super.onPause()
     }

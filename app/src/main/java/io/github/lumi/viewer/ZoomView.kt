@@ -24,6 +24,7 @@ class ZoomView @JvmOverloads constructor(
 
     private val transform = Matrix()
     private var zoom = 1f
+    internal val canTurnPage get() = zoom == 1f && !pinch.isInProgress
     private var offsetX = 0f
     private var offsetY = 0f
     private var visibleToUser = false

@@ -52,21 +52,52 @@ class PaperTurnTest {
         return result
     }
 
-    @Test fun singleSheetUncoversTheCorrectSideAndCastsAGradualShadow() {
+    @Test fun singlePageFoldsAndUnfoldsFromTheLeftWithAGradualShadow() {
         for (direction in listOf(1, -1)) {
             val old = page(Color.RED)
             val new = page(Color.WHITE)
             val start = frame(old, new, direction, 0f)
             val middle = frame(old, new, direction, 0.5f)
             val end = frame(old, new, direction, 1f)
-            fun pixel(x: Int) = middle.getPixel(if (direction == 1) x else 399 - x, 300)
+            fun pixel(x: Int) = middle.getPixel(x, 300)
             assertEquals(Color.RED, start.getPixel(200, 300))
-            assertEquals(Color.RED, pixel(100))
-            assertEquals(Color.WHITE, pixel(380))
-            val shadow = (260..330).map { Color.green(pixel(it)) }.filter { it in 1..254 }
+            assertEquals(if (direction > 0) Color.RED else Color.WHITE, pixel(100))
+            assertEquals(if (direction > 0) Color.WHITE else Color.RED, pixel(380))
+            val shadow = (260..330).map { Color.red(pixel(it)) }.filter { it in 1..254 }
             assertTrue(shadow.distinct().size > 10)
             assertTrue(shadow.last() > shadow.first())
             assertEquals(Color.WHITE, end.getPixel(200, 300))
+        }
+    }
+
+    @Test fun singlePageDragTracksBothDirections() {
+        checkDrag(page(Color.RED), page(Color.BLUE))
+    }
+
+    @Test fun spreadDragTracksBothDirectionsThroughTheSpine() {
+        checkDrag(spread(Color.RED, Color.RED), spread(Color.BLUE, Color.BLUE))
+    }
+
+    private fun checkDrag(old: View, new: View) {
+        old.place()
+        new.place()
+        val result = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(result)
+        fun isOld(x: Int): Boolean {
+            val color = result.getPixel(x, 300)
+            return Color.red(color) > Color.blue(color)
+        }
+        for (direction in listOf(1, -1)) {
+            val sheet = checkNotNull(PaperTurn.capture(old, new, direction))
+            sheet.layout(0, 0, 400, 600)
+            for (percent in listOf(0, 20, 40, 50, 60, 80, 100, 60, 20, 0)) {
+                new.draw(canvas)
+                sheet.drawDrag(canvas, percent / 100f)
+                val edge = (if (direction > 0) 100 - percent else percent) * 4
+                val message = "direction=$direction, percent=$percent, edge=$edge"
+                if (edge > 0) assertEquals(message, direction > 0, isOld(edge - 1))
+                if (edge < 400) assertEquals(message, direction < 0, isOld(edge))
+            }
         }
     }
 
@@ -77,11 +108,12 @@ class PaperTurnTest {
                 canvas.drawRect(0f, 50f, 400f, 54f, Paint().apply { color = Color.BLACK })
             }
         }
-        val image = frame(old, page(Color.BLUE), 1, 0.38f)
-        fun lineAt(x: Int) = (0..65).first { Color.red(image.getPixel(x, it)) < 70 }
-        assertTrue(lineAt(95) < lineAt(1) - 3)
-        assertTrue(lineAt(95) < lineAt(275) - 3)
-        assertTrue(lineAt(95) >= 32)
+        for (image in listOf(frame(old, page(Color.BLUE), 1, 0.38f), frame(page(Color.BLUE), old, -1, 0.62f))) {
+            fun lineAt(x: Int) = (0..65).first { Color.red(image.getPixel(x, it)) < 70 }
+            assertTrue(lineAt(95) < lineAt(1) - 3)
+            assertTrue(lineAt(95) < lineAt(275) - 3)
+            assertTrue(lineAt(95) >= 32)
+        }
     }
 
     @Test fun spreadShowsFrontAndBackInReadingOrderInBothDirections() {

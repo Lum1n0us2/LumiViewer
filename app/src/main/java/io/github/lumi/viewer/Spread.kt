@@ -7,8 +7,9 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.LinearLayout
 
-internal fun spreadSize(enabled: Boolean, width: Int, height: Int, density: Float, count: Int): Int =
-    if (enabled && count >= 2 && width > height && height > 0 && density > 0 && width >= 600f * density) 2 else 1
+internal fun spreadSize(enabled: Boolean, width: Int, height: Int, density: Float, count: Int? = null): Int =
+    if (enabled && (count == null || count >= 2) && width > height && height > 0 &&
+        density > 0 && width >= 600f * density) 2 else 1
 
 internal fun spreadStart(index: Int, size: Int): Int {
     require(size in 1..2)

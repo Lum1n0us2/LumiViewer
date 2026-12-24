@@ -18,13 +18,15 @@ private const val TEXT_EFFECT = "textEffect"
 private const val IMAGE_EFFECT = "imageEffect"
 private const val PAGED = "paged"
 private const val WIDE = "wide"
+private const val TEXT_WIDE = "textWide"
 
 internal data class ViewerOptions(
     val font: Int,
     val paged: Boolean,
     val wide: Boolean,
     val textEffect: TurnEffect,
-    val imageEffect: TurnEffect
+    val imageEffect: TurnEffect,
+    val textWide: Boolean = true
 )
 
 internal fun Context.viewerOptions(): ViewerOptions {
@@ -34,7 +36,7 @@ internal fun Context.viewerOptions(): ViewerOptions {
     }
     return ViewerOptions(settings.getInt("font", 18).coerceIn(12, 36),
         settings.getBoolean(PAGED, false), settings.getBoolean(WIDE, true),
-        effect(TEXT_EFFECT), effect(IMAGE_EFFECT))
+        effect(TEXT_EFFECT), effect(IMAGE_EFFECT), settings.getBoolean(TEXT_WIDE, true))
 }
 
 internal fun Activity.settingsButton(image: () -> Boolean = { false }) =
@@ -79,11 +81,7 @@ class SettingsActivity : LumiActivity() {
         val panel = column().apply {
             setPadding(dp(20), dp(20), dp(20), dp(32))
             if (image) {
-                heading(R.string.wide_mode)
-                full(choices(listOf(R.string.one_page, R.string.two_pages), if (options.wide) 1 else 0) {
-                    settings.edit().putBoolean(WIDE, it == 1).apply()
-                })
-                note(R.string.spread_help)
+                spreadOptions(WIDE, options.wide, R.string.spread_help)
             } else {
                 heading(R.string.text_mode)
                 full(choices(listOf(R.string.scroll_mode, R.string.page_mode), if (options.paged) 1 else 0) {
@@ -108,10 +106,22 @@ class SettingsActivity : LumiActivity() {
             full(choices(labels, effects.indexOf(selected)) {
                 settings.edit().putString(if (image) IMAGE_EFFECT else TEXT_EFFECT, effects[it].name).apply()
             })
+            if (!image) {
+                line()
+                spreadOptions(TEXT_WIDE, options.textWide, R.string.text_spread_help, 16)
+            }
         }
         scroll.removeAllViews()
         scroll.addView(panel)
         scroll.scrollTo(0, 0)
+    }
+
+    private fun LinearLayout.spreadOptions(key: String, enabled: Boolean, help: Int, gap: Int = 0) {
+        heading(R.string.wide_mode, gap)
+        full(choices(listOf(R.string.one_page, R.string.two_pages), if (enabled) 1 else 0) {
+            settings.edit().putBoolean(key, it == 1).apply()
+        })
+        note(help)
     }
 
     private fun LinearLayout.heading(title: Int, gap: Int = 0) {
@@ -128,7 +138,9 @@ class SettingsActivity : LumiActivity() {
 
     private fun choices(labels: List<Int>, selected: Int, onChange: (Int) -> Unit) =
         RadioGroup(this).apply {
-            orientation = LinearLayout.VERTICAL
+            val config = resources.configuration
+            val sideBySide = labels.size == 2 && config.screenWidthDp >= 340 && config.fontScale <= 1.15f
+            orientation = if (sideBySide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             labels.forEach { title ->
                 addView(RadioButton(context).apply {
                     id = View.generateViewId()
@@ -140,7 +152,10 @@ class SettingsActivity : LumiActivity() {
                         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                         intArrayOf(getColor(R.color.link), getColor(R.color.muted))
                     )
-                }, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                }, RadioGroup.LayoutParams(
+                    if (sideBySide) 0 else LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, if (sideBySide) 1f else 0f
+                ))
             }
             check(getChildAt(selected).id)
             setOnCheckedChangeListener { group, id ->
