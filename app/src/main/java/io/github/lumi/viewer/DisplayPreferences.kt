@@ -3,8 +3,10 @@ package io.github.lumi.viewer
 import android.app.Dialog
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
+import android.graphics.Rect
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -13,8 +15,14 @@ import android.view.WindowManager.LayoutParams
 internal const val ROTATION = "rotation"
 internal const val SYSTEM_BRIGHTNESS = "systemBrightness"
 internal const val BRIGHTNESS = "brightness"
-internal const val FULLSCREEN = "fullscreen"
+internal const val FULLSCREEN = "fullscreen" // Boolean used by versions up to 0.3.2
+internal const val SCREEN_MODE = "screenMode"
 internal const val HIDE_RECENTS = "hideRecents"
+
+internal enum class ScreenMode { SYSTEM, FULLSCREEN, IMMERSIVE }
+
+internal fun SharedPreferences.screenMode(): ScreenMode =
+    choice(SCREEN_MODE, if (getBoolean(FULLSCREEN, true)) ScreenMode.FULLSCREEN else ScreenMode.SYSTEM)
 
 internal enum class Rotation(val orientation: Int) {
     SYSTEM(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED),
@@ -44,47 +52,93 @@ internal fun LumiActivity.applyDisplayPreferences() {
 }
 
 internal fun LumiActivity.applyFullscreen() =
-    window.setAppFullscreen(settings.getBoolean(FULLSCREEN, true), readerWindow)
+    window.setScreenMode(settings.screenMode(), readerWindow)
 
-// Dialogs have their own focused window. Apply the same policy once it is attached,
-// while keeping the platform's floating layout, margins and keyboard handling.
+// Floating dialogs own their system bars but keep Android's normal dialog layout.
 internal fun <T : Dialog> T.showAppDialog(): T = apply {
     show()
-    window?.setAppFullscreen(context.settings.getBoolean(FULLSCREEN, true))
+    window?.setScreenMode(context.settings.screenMode())
 }
 
 @Suppress("DEPRECATION")
-internal fun Window.setAppFullscreen(enabled: Boolean, reader: Boolean = false) {
+internal fun Window.setScreenMode(mode: ScreenMode, reader: Boolean = false) {
+    val cutoutMode = if (Build.VERSION.SDK_INT >= 30) LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        else LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    if (attributes.layoutInDisplayCutoutMode != cutoutMode) {
+        attributes = attributes.apply { layoutInDisplayCutoutMode = cutoutMode }
+    }
     if (Build.VERSION.SDK_INT >= 30) {
-        // onCreate can run before PhoneWindow has installed its decor.
+        // Request each bar explicitly, including when leaving immersive mode.
         val controller = decorView.windowInsetsController ?: return
         controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (enabled) controller.hide(WindowInsets.Type.systemBars())
-        else controller.show(WindowInsets.Type.systemBars())
+        val status = WindowInsets.Type.statusBars()
+        val nav = WindowInsets.Type.navigationBars()
+        when (mode) {
+            ScreenMode.SYSTEM -> controller.show(status or nav)
+            ScreenMode.FULLSCREEN -> {
+                controller.hide(status)
+                controller.show(nav)
+            }
+            ScreenMode.IMMERSIVE -> controller.hide(status or nav)
+        }
     } else {
-        // Only the reader lays out behind the bars on older Android. Other screens
-        // rely on the window manager to resize around the keyboard and system bars.
+        // Let the platform resize non-reader windows for the keyboard and navigation.
         val layout = if (reader) View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION else 0
-        val hidden = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-        val flags = decorView.systemUiVisibility or layout
-        decorView.systemUiVisibility = if (enabled) flags or hidden else flags and hidden.inv()
+        val full = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN
+        val hideBoth = full or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        val flags = (decorView.systemUiVisibility and hideBoth.inv()) or layout
+        decorView.systemUiVisibility = when (mode) {
+            ScreenMode.SYSTEM -> flags
+            ScreenMode.FULLSCREEN -> flags or full
+            ScreenMode.IMMERSIVE -> flags or hideBoth
+        }
     }
+    decorView.requestApplyInsets()
+}
+
+// Keep the top edge flush even when the status bar is transiently revealed.
+// Side and bottom cutouts, the keyboard and a retained navigation bar still
+// reserve their own edges. The reader uses stable dimensions for pagination.
+@Suppress("DEPRECATION")
+internal fun WindowInsets.screenPadding(mode: ScreenMode, reader: Boolean): Rect {
+    val cutout = displayCutout
+    val edges = Rect(cutout?.safeInsetLeft ?: 0, cutout?.safeInsetTop ?: 0,
+        cutout?.safeInsetRight ?: 0, cutout?.safeInsetBottom ?: 0)
+    if (Build.VERSION.SDK_INT >= 30) {
+        val safe = getInsets(WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+        val mask = when (mode) {
+            ScreenMode.SYSTEM -> WindowInsets.Type.systemBars()
+            ScreenMode.FULLSCREEN -> WindowInsets.Type.navigationBars()
+            ScreenMode.IMMERSIVE -> 0
+        }
+        val bars = if (reader) getInsetsIgnoringVisibility(mask) else getInsets(mask)
+        edges.left = maxOf(edges.left, safe.left, bars.left)
+        edges.top = maxOf(edges.top, safe.top, bars.top)
+        edges.right = maxOf(edges.right, safe.right, bars.right)
+        edges.bottom = maxOf(edges.bottom, safe.bottom, bars.bottom)
+    } else if (reader) {
+        if (mode != ScreenMode.IMMERSIVE) {
+            edges.left = maxOf(edges.left, stableInsetLeft)
+            edges.right = maxOf(edges.right, stableInsetRight)
+            edges.bottom = maxOf(edges.bottom, stableInsetBottom)
+        }
+        edges.top = maxOf(edges.top, stableInsetTop)
+    }
+    if (mode != ScreenMode.SYSTEM) edges.top = 0
+    return edges
 }
 
 @Suppress("DEPRECATION")
-internal fun Window.prepareAppScreen(root: View) {
+internal fun Window.prepareAppScreen(root: View, header: ViewGroup? = null) {
     setSoftInputMode(LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-    if (Build.VERSION.SDK_INT < 30) {
-        attributes = attributes.apply { layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER }
-        return
-    }
-    setDecorFitsSystemWindows(false)
+    if (Build.VERSION.SDK_INT >= 30) setDecorFitsSystemWindows(false)
+    val controls = header?.topControls()
     root.setOnApplyWindowInsetsListener { view, insets ->
-        val safe = insets.getInsets(WindowInsets.Type.systemBars() or
-            WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+        val mode = view.context.settings.screenMode()
+        val safe = insets.screenPadding(mode, reader = false)
         view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+        controls?.invoke(insets.topCutouts(mode))
         insets
     }
 }

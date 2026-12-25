@@ -82,7 +82,8 @@ class SettingsTest {
     @Test fun generalControlsAffectTheWindowAndRestoreSystemDefaults() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             with(controller.get()) {
-                assertTrue(viewerOptions().fullscreen)
+                assertEquals(ScreenMode.FULLSCREEN, viewerOptions().screenMode)
+                assertEquals("전체화면", settingValue("앱 화면"))
                 selectOption("앱 화면", "시스템 상태바 표시")
                 val dialog = openSetting("화면 밝기")
                 val slider = dialog.control<SeekBar>()
@@ -101,7 +102,7 @@ class SettingsTest {
             controller.recreate()
             with(controller.get()) {
                 assertEquals(0.34f, window.attributes.screenBrightness, 0.001f)
-                assertFalse(viewerOptions().fullscreen)
+                assertEquals(ScreenMode.SYSTEM, viewerOptions().screenMode)
                 assertEquals("시스템 상태바 표시", settingValue("앱 화면"))
                 openSetting("화면 밝기").apply {
                     control<CheckBox>().performClick()
@@ -140,11 +141,46 @@ class SettingsTest {
                     press(AlertDialog.BUTTON_NEGATIVE)
                 }
                 val display = openSetting("앱 화면")
+                assertEquals(listOf("시스템 상태바 표시", "전체화면", "전체화면 + 내비게이션 바 숨기기"),
+                    (0 until display.listView.count).map { display.listView.getItemAtPosition(it).toString() })
                 assertEquals(1, display.listView.checkedItemPosition)
                 assertFalse(display.getButton(AlertDialog.BUTTON_NEUTRAL).isShown)
                 assertFalse(display.views().filterIsInstance<TextView>().any { it.text.toString() == "도움말" })
                 display.press(AlertDialog.BUTTON_NEGATIVE)
                 assertEquals(prior, settings.all)
+            }
+        }
+    }
+
+    @Test fun legacyDisplayChoicesCarryOverAndNewModesSurviveRecreation() {
+        val prefs = RuntimeEnvironment.getApplication().settings
+        val choices = linkedMapOf(
+            ScreenMode.SYSTEM to "시스템 상태바 표시",
+            ScreenMode.FULLSCREEN to "전체화면",
+            ScreenMode.IMMERSIVE to "전체화면 + 내비게이션 바 숨기기"
+        )
+        for (fullscreen in listOf(false, true)) {
+            prefs.edit().remove(SCREEN_MODE).putBoolean(FULLSCREEN, fullscreen).apply()
+            val legacy = if (fullscreen) ScreenMode.FULLSCREEN else ScreenMode.SYSTEM
+            Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
+                fun checkMode(mode: ScreenMode) {
+                    val screen = controller.get()
+                    assertEquals(mode, prefs.screenMode())
+                    assertEquals(mode, screen.viewerOptions().screenMode)
+                    assertEquals(choices.getValue(mode), screen.settingValue("앱 화면"))
+                    screen.openSetting("앱 화면").apply {
+                        assertEquals(choices.keys.indexOf(mode), listView.checkedItemPosition)
+                        dismiss()
+                    }
+                }
+                checkMode(legacy)
+                controller.get().selectOption("앱 화면", choices.getValue(ScreenMode.IMMERSIVE))
+                assertEquals(ScreenMode.IMMERSIVE.name, prefs.getString(SCREEN_MODE, null))
+                controller.recreate()
+                checkMode(ScreenMode.IMMERSIVE)
+                controller.get().selectOption("앱 화면", choices.getValue(legacy))
+                assertEquals(legacy.name, prefs.getString(SCREEN_MODE, null))
+                checkMode(legacy)
             }
         }
     }

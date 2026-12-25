@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
@@ -70,8 +71,8 @@ abstract class LumiActivity : Activity() {
         super.attachBaseContext(base.createConfigurationContext(config))
     }
 
-    fun setScreen(view: View) {
-        window.prepareAppScreen(view)
+    fun setScreen(view: View, header: ViewGroup) {
+        window.prepareAppScreen(view, header)
         setContentView(view)
     }
 }

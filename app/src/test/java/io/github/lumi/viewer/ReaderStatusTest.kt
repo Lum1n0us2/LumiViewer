@@ -2,9 +2,14 @@ package io.github.lumi.viewer
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
 import android.os.BatteryManager
 import android.os.Looper
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.TextClock
 import android.widget.TextView
 import org.junit.Assert.*
@@ -21,6 +26,89 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34], qualifiers = "ko-rKR-w320dp-h600dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReaderStatusTest {
+    private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(64, TimeUnit.MILLISECONDS)
+
+    private fun View.screenBounds(): Rect {
+        val location = IntArray(2)
+        getLocationOnScreen(location)
+        return Rect(location[0], location[1], location[0] + width, location[1] + height)
+    }
+
+    private fun checkTheme() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { c ->
+            val screen = c.get()
+            val bar = ReaderStatusBar(screen)
+            screen.setContentView(bar)
+            bar.showFile("봄날.epub")
+            bar.showPosition(StatusPosition.pages(0, 1, 3))
+            settle()
+            assertEquals(screen.getColor(R.color.paper), (bar.background as ColorDrawable).color)
+            assertEquals(screen.getColor(R.color.ink), (bar.getChildAt(1) as TextClock).currentTextColor)
+            assertEquals(screen.getColor(R.color.ink), (bar.getChildAt(2) as TextView).currentTextColor)
+            assertEquals(screen.getColor(R.color.link), (bar.getChildAt(3) as TextView).currentTextColor)
+            val battery = bar.getChildAt(0)
+            val image = Bitmap.createBitmap(battery.width, battery.height, Bitmap.Config.ARGB_8888)
+            battery.draw(Canvas(image))
+            assertEquals(screen.getColor(R.color.link), image.getPixel(1, image.height / 2))
+        }
+    }
+
+    @Test fun statusUsesLightReaderColors() = checkTheme()
+
+    @Test @Config(qualifiers = "ko-rKR-w320dp-h600dp-night-mdpi")
+    fun statusUsesNightReaderColors() = checkTheme()
+
+    @Test @Config(qualifiers = "ko-rKR-w600dp-h480dp-land-mdpi")
+    fun cutoutsAtEitherEdgeAndTheCenterKeepTheSameRowAndReflowOnResize() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { c ->
+            val screen = c.get()
+            val root = FrameLayout(screen)
+            val bar = ReaderStatusBar(screen)
+            root.addView(bar, FrameLayout.LayoutParams(320, bar.rowHeight).apply { leftMargin = 24 })
+            screen.setContentView(root)
+            bar.showFile("여름 풍경 ".repeat(15) + ".zip")
+            bar.showPosition(StatusPosition.pages(12, 1, 32))
+            settle()
+            val original = bar.screenBounds()
+            val fields = (0 until bar.childCount).map { bar.getChildAt(it) }
+            val initial = fields.map { it.screenBounds() }
+            val y = original.top
+            fun hole(left: Int, right: Int) = Rect(left + original.left, y, right + original.left, y + 35)
+            fun checkFields(holes: List<Rect>) {
+                settle()
+                assertEquals(y, bar.screenBounds().top)
+                assertEquals(bar.rowHeight, bar.height)
+                for (field in fields) {
+                    val bounds = field.screenBounds()
+                    assertFalse(bounds.isEmpty)
+                    assertTrue(bar.screenBounds().contains(bounds))
+                    assertFalse(holes.any { Rect.intersects(it, bounds) })
+                }
+                val filename = fields[2] as TextView
+                val page = fields[3] as TextView
+                assertTrue(filename.layout.getEllipsisCount(0) > 0)
+                assertEquals(0, page.layout.getEllipsisCount(0))
+                assertEquals("13/32", page.text.toString())
+            }
+            val ends = listOf(hole(277, 320), hole(0, 45))
+            bar.avoidCutout(ends)
+            checkFields(ends)
+            val center = listOf(hole(139, 181))
+            bar.avoidCutout(center)
+            checkFields(center)
+            assertTrue(fields[1].right <= 139)
+            assertTrue(fields[3].left >= 181)
+            bar.layoutParams = FrameLayout.LayoutParams(560, bar.rowHeight)
+            checkFields(center)
+            assertEquals(560, bar.width)
+            assertTrue(fields[2].screenBounds().left >= center.single().right)
+            bar.layoutParams = FrameLayout.LayoutParams(320, bar.rowHeight).apply { leftMargin = 24 }
+            bar.avoidCutout(emptyList())
+            checkFields(emptyList())
+            assertEquals(initial, fields.map { it.screenBounds() })
+        }
+    }
+
     @Test fun percentageUsesTheLastFacingPageAndReaches100OnlyAtTheEnd() {
         assertEquals(StatusPosition(1, 2, 5, 40), StatusPosition.pages(1, 2, 5))
         assertEquals(StatusPosition(3, 4, 5, 80), StatusPosition.pages(2, 2, 5))

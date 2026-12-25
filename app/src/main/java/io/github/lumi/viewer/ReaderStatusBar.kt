@@ -5,8 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.os.BatteryManager
 import android.os.Build
 import android.text.TextUtils
@@ -53,17 +53,21 @@ internal class ReaderStatusBar(context: Context, private val mode: StatusMode) :
     // Fallback fonts for chapter labels or filenames can otherwise move the last line.
     private val fontPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
     val rowHeight = maxOf(context.dp(22), (fontPx * 1.55f).roundToInt() + context.dp(4))
-    private val ink = context.getColor(R.color.status_ink)
+    private val ink = context.getColor(R.color.ink)
     private val title = if (mode.filename) field() else null
-    private val counter = if (mode.pages || mode.progress) field() else null
+    private val middle = title ?: Space(context)
+    private val counter = if (mode.pages || mode.progress) field().apply { setTextColor(context.getColor(R.color.link)) } else null
     private var previous: StatusPosition? = null
+    private var cutouts = emptyList<Rect>()
+    private var free = emptyArray<Rect>()
+    private val location = IntArray(2)
 
     init {
         gravity = Gravity.CENTER_VERTICAL
         layoutDirection = LAYOUT_DIRECTION_LTR
         isBaselineAligned = false
         setPadding(context.dp(12), context.dp(2), context.dp(12), context.dp(2))
-        setBackgroundColor(Color.BLACK)
+        setBackgroundColor(context.getColor(R.color.paper))
         if (mode.clock) {
             addView(BatteryGauge(context), context.dp(19), context.dp(10))
             addView(TextClock(context).apply {
@@ -76,11 +80,68 @@ internal class ReaderStatusBar(context: Context, private val mode: StatusMode) :
                 setPadding(context.dp(5), 0, context.dp(10), 0)
             })
         }
-        expand(title ?: Space(context))
+        expand(middle)
         counter?.let {
             it.setPadding(context.dp(8), 0, 0, 0)
             addView(it)
         }
+    }
+
+    internal fun avoidCutout(bounds: List<Rect>) {
+        val sorted = bounds.filterNot { it.isEmpty }.sortedBy { it.left }
+        if (cutouts == sorted) return
+        cutouts = sorted.map { Rect(it) }
+        free = Array(cutouts.size + 1) { Rect() }
+        requestLayout()
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        if (cutouts.isEmpty()) return
+
+        // The window can move or resize between inset delivery and layout.
+        getLocationOnScreen(location)
+        val gap = context.dp(4)
+        var start = paddingLeft
+        val end = maxOf(start, width - paddingRight)
+        for (i in cutouts.indices) {
+            val hole = cutouts[i]
+            if (hole.bottom <= location[1] || hole.top >= location[1] + height) {
+                free[i].setEmpty()
+                continue
+            }
+            val before = (hole.left - location[0] - gap).coerceIn(start, end)
+            free[i].set(start, 0, before, height)
+            start = (hole.right - location[0] + gap).coerceIn(start, end)
+        }
+        free.last().set(start, 0, end, height)
+        fun widest() = free.maxBy { it.width() }
+
+        // Keep the clock and battery together. Give the filename the longest
+        // continuous space remaining so its ellipsis never falls under a camera.
+        if (mode.clock) {
+            val battery = getChildAt(0)
+            val clock = getChildAt(1)
+            val slot = free.firstOrNull { it.width() >= battery.width + clock.width } ?: widest()
+            battery.fitBetween(slot.left, minOf(slot.left + battery.width, slot.right))
+            clock.fitBetween(battery.right, minOf(battery.right + clock.width, slot.right))
+            slot.left = clock.right
+        }
+        counter?.let {
+            val slot = free.lastOrNull { area -> area.width() >= it.width } ?: widest()
+            it.fitBetween(maxOf(slot.left, slot.right - it.width), slot.right)
+            slot.right = it.left
+        }
+        val slot = widest()
+        middle.fitBetween(slot.left, slot.right)
+    }
+
+    private fun View.fitBetween(start: Int, end: Int) {
+        if (width != end - start) {
+            measure(MeasureSpec.makeMeasureSpec(end - start, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+        }
+        layout(start, top, end, bottom)
     }
 
     private fun field() = TextView(context).apply {
@@ -114,7 +175,7 @@ internal class ReaderStatusBar(context: Context, private val mode: StatusMode) :
 }
 
 private class BatteryGauge(context: Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.status_ink) }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.link) }
     private var percent = -1
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {

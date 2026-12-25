@@ -55,7 +55,7 @@ class MainActivity : BrowserActivity() {
             addView(recent)
         }
         page.expand(recentScroll)
-        setScreen(page)
+        setScreen(page, header)
         selectTab(state?.getBoolean("recentTab") == true)
     }
 

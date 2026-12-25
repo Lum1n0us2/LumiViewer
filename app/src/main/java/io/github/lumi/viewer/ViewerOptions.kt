@@ -42,7 +42,7 @@ internal data class ViewerOptions(
     val pageInput: PageInput = PageInput.BOTH,
     val imageFit: ImageFit = ImageFit.AUTO,
     val imageOrder: ImageOrder = ImageOrder.ASCENDING,
-    val fullscreen: Boolean = true,
+    val screenMode: ScreenMode = ScreenMode.FULLSCREEN,
     val statusMode: StatusMode = StatusMode.CLOCK_FILE_PAGE
 )
 
@@ -57,7 +57,7 @@ internal fun Context.viewerOptions() = with(settings) {
         choice(PAGE_INPUT, PageInput.BOTH),
         choice(IMAGE_FIT, ImageFit.AUTO),
         choice(IMAGE_ORDER, ImageOrder.ASCENDING),
-        getBoolean(FULLSCREEN, true),
+        screenMode(),
         choice(STATUS_BAR, StatusMode.CLOCK_FILE_PAGE)
     )
 }

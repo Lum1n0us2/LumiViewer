@@ -136,7 +136,7 @@ open class ReaderActivity : LumiActivity() {
                 expand(body)
             }
         }
-        setReaderScreen(readingArea, header, footer, options.fullscreen)
+        setReaderScreen(readingArea, header, footer, options.screenMode, status)
         setControls(controlsVisible)
         val shuffledIndex = if (resumingShuffle) savedInstanceState?.getInt("shuffleIndex") else null
         whenUnlocked { openDocument(configure, shuffledIndex) }
@@ -198,7 +198,7 @@ open class ReaderActivity : LumiActivity() {
         else updated.wide != options.wide || updated.imageOrder != options.imageOrder ||
             updated.imageFit != options.imageFit ||
             (updated.imageEffect == TurnEffect.PAPER && options.imageEffect != TurnEffect.PAPER)
-        if (updated.fullscreen != options.fullscreen || updated.statusMode != options.statusMode || (opened && reflow)) {
+        if (updated.screenMode != options.screenMode || updated.statusMode != options.statusMode || (opened && reflow)) {
             recreate()
         } else {
             options = updated

@@ -46,7 +46,7 @@ class SettingsActivity : LumiActivity() {
         }
         scroll = ScrollView(this).apply { addView(panel) }
         page.expand(scroll)
-        setScreen(page)
+        setScreen(page, header)
         val section = intent.getIntExtra(SECTION, R.string.general)
         scroll.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
             override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
@@ -84,7 +84,12 @@ class SettingsActivity : LumiActivity() {
             if (settings.getBoolean(SYSTEM_BRIGHTNESS, true)) getString(R.string.rotation_system)
             else getString(R.string.brightness_percent, settings.getInt(BRIGHTNESS, 50))
         }, dialogs::brightness)
-        toggle(R.string.reader_display, R.string.display_description, FULLSCREEN, true, R.string.show_status_bar, R.string.fullscreen)
+        choice(R.string.reader_display, R.string.display_description,
+            listOf(R.string.show_status_bar, R.string.fullscreen, R.string.immersive),
+            { settings.screenMode().ordinal }) {
+            settings.edit().putString(SCREEN_MODE, ScreenMode.entries[it].name).apply()
+            applyFullscreen()
+        }
         enumChoice(R.string.status_bar, R.string.status_description, STATUS_BAR, StatusMode.entries,
             StatusMode.CLOCK_FILE_PAGE, StatusMode.entries.map { it.label })
         // Preserve differing pre-0.3.2 preferences until the first shared selection.
@@ -150,7 +155,11 @@ class SettingsActivity : LumiActivity() {
 
     private fun LinearLayout.field(title: Int, description: Int, current: () -> String, open: (() -> Unit)? = null) {
         val config = resources.configuration
-        val stacked = config.screenWidthDp / config.fontScale < (if (title == R.string.status_bar) 350 else 310)
+        val stacked = config.screenWidthDp / config.fontScale < (when (title) {
+            R.string.status_bar -> 350
+            R.string.reader_display -> 365
+            else -> 310
+        })
         val name = label(getString(title), 16, true)
         val value = label("", 15).apply {
             setTextColor(getColor(if (open == null) R.color.muted else R.color.link))
@@ -206,7 +215,6 @@ class SettingsActivity : LumiActivity() {
     private fun LinearLayout.toggle(title: Int, description: Int, key: String, default: Boolean, off: Int, on: Int) {
         choice(title, description, listOf(off, on), { if (settings.getBoolean(key, default)) 1 else 0 }) {
             settings.edit().putBoolean(key, it == 1).apply()
-            if (key == FULLSCREEN) applyDisplayPreferences()
         }
     }
 

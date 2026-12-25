@@ -175,7 +175,7 @@ open class BrowserActivity : LumiActivity() {
     }
 
     protected open fun installBrowser(content: LinearLayout, actions: LinearLayout, state: Bundle?) {
-        setScreen(content)
+        setScreen(content, actions)
     }
 
     override fun onResume() {
