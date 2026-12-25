@@ -1,8 +1,10 @@
 package io.github.lumi.viewer
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.system.Os
@@ -78,7 +80,7 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
         } else openProviderFile()
         when (format) {
             "txt", "epub" -> reading = ReadingBook(file, format)
-            else -> media = MediaBook(file, format, context.resources)
+            else -> media = MediaBook(file, format, context.resources, context.cacheDir)
         }
         if (media == null) return
         this.order = order
@@ -144,9 +146,20 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
         return seekableFile()
     }
 
-    private fun seekableFile(): File {
-        val fd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw OpenError(R.string.no_access)
+    fun zipCover(signal: CancellationSignal, decode: (ByteArray) -> Bitmap?): Bitmap? {
+        signal.throwIfCanceled()
+        val file = when (uri.scheme) {
+            "lumi" -> SharedStorage.file(context, uri)
+            "content" -> seekableFile(signal)
+            else -> throw OpenError(R.string.no_access)
+        }
+        return MediaArchive.cover(file, context.cacheDir, signal::throwIfCanceled, decode)
+    }
+
+    private fun seekableFile(signal: CancellationSignal? = null): File {
+        val fd = context.contentResolver.openFileDescriptor(uri, "r", signal) ?: throw OpenError(R.string.no_access)
         descriptor = fd
+        signal?.throwIfCanceled()
         val direct = File("/proc/self/fd/${fd.fd}")
         // Some providers return pipes, or deny opening the descriptor a second time.
         val canReopen = runCatching {
@@ -157,13 +170,15 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
 
         val local = File.createTempFile("document-", ".tmp", context.cacheDir)
         temporary = local
-        val available = android.os.StatFs(context.cacheDir.path).availableBytes - 32L * 1024 * 1024
+        val free = android.os.StatFs(context.cacheDir.path).availableBytes - 32L * 1024 * 1024
+        val available = if (signal == null) free else minOf(free, ZIP_PREVIEW_BYTES)
         ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->
             descriptor = null
             local.outputStream().buffered().use { output ->
                 val bytes = ByteArray(64 * 1024)
                 var total = 0L
                 while (true) {
+                    signal?.throwIfCanceled()
                     if (Thread.interrupted()) throw InterruptedException()
                     val n = input.read(bytes)
                     if (n < 0) break

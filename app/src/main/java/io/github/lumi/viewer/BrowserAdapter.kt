@@ -21,11 +21,14 @@ import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import java.nio.ByteBuffer
 import java.util.Date
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+
+private val LibraryEntry.hasCover get() = isFolder || format == "zip"
 
 internal class BrowserAdapter(private val context: Context, private val library: Library) : BaseAdapter() {
     private var entries = emptyList<LibraryEntry>()
@@ -39,7 +42,7 @@ internal class BrowserAdapter(private val context: Context, private val library:
     private val pending = mutableMapOf<Cell, Preview>()
     private class Cached(val bitmap: Bitmap?)
     private val cache = object : LruCache<LibraryEntry, Cached>(6 * 1024 * 1024) {
-        // Bound the number of cached empty folders as well as the bitmap memory.
+        // Bound cached misses for empty folders and ZIPs as well as bitmap memory.
         override fun sizeOf(key: LibraryEntry, value: Cached) =
             maxOf(4096, value.bitmap?.allocationByteCount ?: 0)
     }
@@ -68,7 +71,11 @@ internal class BrowserAdapter(private val context: Context, private val library:
         }
         val cached = cache.get(entry)
         cell.showIcon(entry, cached?.bitmap)
-        val previewable = if (entry.isFolder) !entry.name.startsWith('.') else entry.format in imageExtensions
+        val previewable = when {
+            entry.isFolder -> !entry.name.startsWith('.')
+            entry.format == "zip" -> entry.size != 0L
+            else -> entry.format in imageExtensions
+        }
         if (previewable && cached == null && !workers.isShutdown) {
             val job = Preview(entry, cell)
             pending[cell] = job
@@ -95,7 +102,15 @@ internal class BrowserAdapter(private val context: Context, private val library:
 
         override fun run() {
             val bitmap = try {
-                if (entry.isFolder) folderCover(entry, signal) else thumbnail(entry, signal)
+                when {
+                    entry.isFolder -> folderCover(entry, signal)
+                    entry.format == "zip" -> Document(context, entry.uri).use { document ->
+                        document.zipCover(signal) { data ->
+                            decodeThumbnail(ImageDecoder.createSource(ByteBuffer.wrap(data)), signal, cover = true)
+                        }
+                    }
+                    else -> thumbnail(entry, signal)
+                }
             } catch (_: Exception) {
                 null
             }
@@ -103,7 +118,7 @@ internal class BrowserAdapter(private val context: Context, private val library:
             main.post {
                 if (pending[cell] !== this) return@post
                 pending.remove(cell)
-                if (bitmap != null || entry.isFolder) cache.put(entry, Cached(bitmap))
+                if (bitmap != null || entry.hasCover) cache.put(entry, Cached(bitmap))
                 if (bitmap != null) cell.showIcon(entry, bitmap)
             }
         }
@@ -144,6 +159,10 @@ internal class BrowserAdapter(private val context: Context, private val library:
         if (entry.size == null || entry.size !in 1L..16L * 1024 * 1024) return null
         val source = if (local) ImageDecoder.createSource(SharedStorage.file(context, entry.uri))
             else ImageDecoder.createSource(resolver, entry.uri)
+        return decodeThumbnail(source, signal, cover)
+    }
+
+    private fun decodeThumbnail(source: ImageDecoder.Source, signal: CancellationSignal, cover: Boolean): Bitmap {
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             signal.throwIfCanceled()
             val w = info.size.width
@@ -181,8 +200,7 @@ internal class BrowserAdapter(private val context: Context, private val library:
 
     private class Cell(context: Context, val grid: Boolean) : LinearLayout(context) {
         private val icon = ImageView(context)
-        private val folderMark = ImageView(context).apply {
-            setImageResource(R.drawable.browser_folder)
+        private val coverMark = ImageView(context).apply {
             setBackgroundColor(context.getColor(R.color.paper))
             val inset = context.dp(1)
             setPadding(inset, inset, inset, inset)
@@ -210,7 +228,7 @@ internal class BrowserAdapter(private val context: Context, private val library:
             val mark = context.dp(if (grid) 24 else 18)
             addView(FrameLayout(context).apply {
                 addView(icon, MATCH_PARENT, MATCH_PARENT)
-                addView(folderMark, FrameLayout.LayoutParams(mark, mark, Gravity.BOTTOM or Gravity.START))
+                addView(coverMark, FrameLayout.LayoutParams(mark, mark, Gravity.BOTTOM or Gravity.START))
             }, if (grid) MATCH_PARENT else edge, edge)
             val text = context.column().apply {
                 full(title, if (grid) 4 else 0)
@@ -224,8 +242,11 @@ internal class BrowserAdapter(private val context: Context, private val library:
         }
 
         fun showIcon(entry: LibraryEntry, bitmap: Bitmap?) {
-            val cover = entry.isFolder && bitmap != null
-            folderMark.visibility = if (cover) VISIBLE else INVISIBLE
+            val cover = entry.hasCover && bitmap != null
+            coverMark.visibility = if (cover) VISIBLE else INVISIBLE
+            if (cover) {
+                coverMark.setImageResource(if (entry.isFolder) R.drawable.browser_folder else R.drawable.browser_zip)
+            }
             icon.contentDescription = if (entry.isFolder) context.getString(R.string.folders) else null
             icon.scaleType = when {
                 cover -> ImageView.ScaleType.CENTER_CROP

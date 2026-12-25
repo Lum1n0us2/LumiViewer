@@ -19,9 +19,10 @@ import kotlin.math.sqrt
 class MediaBook(
     private val file: File,
     extension: String,
-    private val resources: Resources
+    private val resources: Resources,
+    cacheDir: File? = null
 ) : Closeable {
-    private val archive = if (extension == "zip") MediaArchive(file) else null
+    private val archive = if (extension == "zip") MediaArchive(file, cacheDir) else null
     private val pdf = if (extension == "pdf") openPdf(file) else null
     private var closed = false
     val count = archive?.count ?: pdf?.pageCount ?: 1
