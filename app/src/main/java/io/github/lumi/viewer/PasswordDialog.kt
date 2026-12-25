@@ -23,7 +23,7 @@ internal class PasswordDialog(
     private val stored: String?,
     private val unlock: Boolean,
     private val accept: (String?) -> Unit
-) : Dialog(owner, R.style.Lumi) {
+) : Dialog(owner, if (unlock) R.style.Lumi else R.style.SettingsDialog) {
     private companion object {
         val worker = Executors.newSingleThreadExecutor()
     }
@@ -57,7 +57,7 @@ internal class PasswordDialog(
         super.onCreate(savedInstanceState)
         setCanceledOnTouchOutside(false)
         val page = ScrollView(context).apply {
-            isFillViewport = true
+            isFillViewport = unlock
             setBackgroundColor(context.getColor(R.color.paper))
         }
         val form = context.column().apply {
@@ -65,7 +65,10 @@ internal class PasswordDialog(
             val pad = context.dp(24)
             setPadding(pad, pad, pad, pad)
             val heading = if (unlock) R.string.app_name else title
-            full(context.label(context.getString(heading), 24, true).apply { isAccessibilityHeading = true })
+            full(context.label(context.getString(heading), if (unlock) 24 else 20, true).apply {
+                isAccessibilityHeading = true
+                if (!unlock) setTextColor(context.getColor(R.color.link))
+            })
             val message = when {
                 unlock -> R.string.lock_enter
                 stored == null -> R.string.lock_help
@@ -75,7 +78,7 @@ internal class PasswordDialog(
             for (field in fields) full(field, 12)
             full(submit, 24)
             if (!unlock && stored != null) full(disable, 8)
-            if (!unlock) full(context.tab(android.R.string.cancel) { cancel() }, 8)
+            if (!unlock) full(context.tab(R.string.settings_cancel) { cancel() }, 8)
         }
         fields.last().apply {
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_DONE
@@ -83,12 +86,12 @@ internal class PasswordDialog(
                 if (id == EditorInfo.IME_ACTION_DONE) submit.performClick() else false
             }
         }
-        val width = minOf(context.resources.displayMetrics.widthPixels, context.dp(480))
+        val width = if (unlock) minOf(context.resources.displayMetrics.widthPixels, context.dp(480)) else MATCH_PARENT
         page.addView(form, FrameLayout.LayoutParams(width, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
         window?.apply {
             addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            if (Build.VERSION.SDK_INT >= 30) {
+            if (unlock && Build.VERSION.SDK_INT >= 30) {
                 setDecorFitsSystemWindows(false)
                 page.setOnApplyWindowInsetsListener { view, insets ->
                     val safe = insets.getInsets(WindowInsets.Type.systemBars() or
@@ -99,7 +102,7 @@ internal class PasswordDialog(
             }
         }
         setContentView(page)
-        window?.setLayout(MATCH_PARENT, MATCH_PARENT)
+        if (unlock) window?.setLayout(MATCH_PARENT, MATCH_PARENT) else window?.limitSettingsWidth()
         fields.first().requestFocus()
     }
 

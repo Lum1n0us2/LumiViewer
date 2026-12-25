@@ -6,15 +6,11 @@
     <string name="text_mode">읽기 방식</string>
     <string name="scroll_mode">세로 스크롤</string>
     <string name="page_mode">페이지 넘김</string>
-    <string name="text_help">세로 스크롤에서 페이지를 넘기면 한 화면씩 이동합니다.</string>
-    <string name="image_help">그림을 두 번 누르면 확대하거나 원래 크기로 돌아갑니다.</string>
     <string name="font_size">글자 크기</string>
     <string name="font_value">%1$d sp</string>
     <string name="wide_mode">가로 화면</string>
     <string name="one_page">한 쪽씩 보기</string>
     <string name="two_pages">넓을 때 양면 보기</string>
-    <string name="spread_help">가로 화면의 폭이 600dp 이상이면 같은 폴더의 이미지, ZIP 만화, PDF를 왼쪽부터 두 쪽씩 표시합니다.</string>
-    <string name="text_spread_help">페이지 넘김을 선택하면 가로 화면 폭이 600dp 이상일 때 두 쪽을 나란히 표시합니다.</string>
     <string name="effect">페이지 전환 효과</string>
     <string name="none">없음</string>
     <string name="slide">슬라이드</string>

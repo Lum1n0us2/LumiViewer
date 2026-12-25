@@ -3,6 +3,7 @@
     <color name="ink">#FFFFFF</color>
     <color name="muted">#C1C6CF</color>
     <color name="rule">#41444A</color>
+    <color name="settings_section">#26292D</color>
     <color name="link">#83B6FF</color>
     <bool name="light_bar">false</bool>
 </resources>

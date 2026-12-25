@@ -103,15 +103,17 @@ class AppLockTest {
             val screen = initial.get()
             fun label(id: Int) = views(screen.window.decorView).filterIsInstance<TextView>()
                 .first { it.text.toString() == screen.getString(id) }
-            assertTrue((label(R.string.lock_password).parent as View).performClick())
+            assertTrue(screen.setting("비밀번호").performClick())
             prompt.fields.forEach { it.setText("암호") }
             prompt.press(R.string.lock_create)
             await { screen.hasAppPassword() }
             assertTrue(label(R.string.enabled).isShown)
-            label(R.string.reader_preferences).performClick()
-            val privacy = label(R.string.hide_recents) as Switch
+            assertEquals("사용 중", screen.settingValue("내용 감추기"))
+            screen.openSetting("내용 감추기")
+            val privacy = views(prompt.window!!.decorView).filterIsInstance<Switch>().single()
             assertTrue(privacy.isChecked)
             assertFalse(privacy.isEnabled)
+            prompt.dismiss()
             Robolectric.buildActivity(SettingsActivity::class.java).setup().use { other ->
                 assertFalse(other.get().appLock.locked)
             }

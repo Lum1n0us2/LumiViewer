@@ -3,6 +3,7 @@ package io.github.lumi.viewer
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import android.os.Build
+import android.view.Window
 import android.view.WindowManager.LayoutParams
 
 internal const val ROTATION = "rotation"
@@ -37,12 +38,14 @@ internal fun LumiActivity.applyDisplayPreferences() {
     }
 }
 
-internal fun LumiActivity.applyBrightness() {
-    val value = if (settings.getBoolean(SYSTEM_BRIGHTNESS, true)) LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        else settings.getInt(BRIGHTNESS, 50).coerceIn(1, 100) / 100f
-    val params = window.attributes
+internal fun LumiActivity.applyBrightness() =
+    window.setAppBrightness(settings.getBoolean(SYSTEM_BRIGHTNESS, true), settings.getInt(BRIGHTNESS, 50))
+
+internal fun Window.setAppBrightness(system: Boolean, percent: Int) {
+    val value = if (system) LayoutParams.BRIGHTNESS_OVERRIDE_NONE else percent.coerceIn(1, 100) / 100f
+    val params = attributes
     if (params.screenBrightness != value) {
         params.screenBrightness = value
-        window.attributes = params
+        attributes = params
     }
 }

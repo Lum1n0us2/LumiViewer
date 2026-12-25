@@ -1,6 +1,7 @@
 package io.github.lumi.viewer
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -11,7 +12,6 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.RadioButton
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -271,21 +271,27 @@ class ViewerFlowTest {
         assertEquals(SettingsActivity::class.java.name, intent.component?.className)
         Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use { controller ->
             val screen = controller.get()
-            assertTrue(screen.label("공통").isSelected)
-            screen.label("텍스트 뷰어").performClick()
-            assertTrue((screen.label("세로 스크롤") as RadioButton).isChecked)
-            screen.label("페이지 넘김").performClick()
-            screen.button("글자 키우기").performClick()
-            screen.label("페이드").performClick()
-            screen.label("그림 뷰어").performClick()
-            assertTrue((screen.label("슬라이드") as RadioButton).isChecked)
-            screen.label("한 쪽씩 보기").performClick()
-            screen.label("없음").performClick()
+            screen.assertSettingVisible("공통")
+            assertEquals("세로 스크롤", screen.settingValue("읽기 방식"))
+            screen.selectOption("읽기 방식", "페이지 넘김")
+            val font = screen.openSetting("글자 크기")
+            val larger = checkNotNull(font.window).decorView.descendants()
+                .single { it.contentDescription == "글자 키우기" }
+            assertTrue(larger.performClick())
+            assertTrue(font.getButton(AlertDialog.BUTTON_POSITIVE).performClick())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(font.isShowing)
+            screen.selectOption("페이지 전환 효과", "페이드", 1)
+            assertEquals("슬라이드", screen.settingValue("페이지 전환 효과"))
+            screen.selectOption("가로 화면", "한 쪽씩 보기")
+            screen.selectOption("페이지 전환 효과", "없음")
             controller.recreate()
-            assertTrue(controller.get().label("그림 뷰어").isSelected)
-            assertTrue((controller.get().label("없음") as RadioButton).isChecked)
-            controller.get().label("텍스트 뷰어").performClick()
-            assertTrue((controller.get().label("페이드") as RadioButton).isChecked)
+            val restored = controller.get()
+            assertEquals("없음", restored.settingValue("페이지 전환 효과"))
+            assertEquals("페이드", restored.settingValue("페이지 전환 효과", 1))
+            assertEquals("한 쪽씩 보기", restored.settingValue("가로 화면"))
+            assertEquals("페이지 넘김", restored.settingValue("읽기 방식"))
+            assertEquals("20 sp", restored.settingValue("글자 크기"))
             assertEquals(ViewerOptions(20, true, false, TurnEffect.FADE, TurnEffect.NONE), app.viewerOptions())
         }
     }
@@ -293,15 +299,12 @@ class ViewerFlowTest {
     @Test fun paperTurnsInPagedTextKeepTheImageDefaultAndRestoreTheFirstPage() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             val screen = controller.get()
-            screen.label("텍스트 뷰어").performClick()
-            assertTrue((screen.label("슬라이드") as RadioButton).isChecked)
-            screen.label("페이지 넘김").performClick()
-            screen.label("종이 넘김").performClick()
-            screen.label("그림 뷰어").performClick()
-            assertTrue((screen.label("슬라이드") as RadioButton).isChecked)
+            assertEquals("슬라이드", screen.settingValue("페이지 전환 효과", 1))
+            screen.selectOption("읽기 방식", "페이지 넘김")
+            screen.selectOption("페이지 전환 효과", "종이 넘김", 1)
+            assertEquals("슬라이드", screen.settingValue("페이지 전환 효과"))
             controller.recreate()
-            controller.get().label("텍스트 뷰어").performClick()
-            assertTrue((controller.get().label("종이 넘김") as RadioButton).isChecked)
+            assertEquals("종이 넘김", controller.get().settingValue("페이지 전환 효과", 1))
         }
         assertEquals(TurnEffect.PAPER, app.viewerOptions().textEffect)
         assertEquals(TurnEffect.SLIDE, app.viewerOptions().imageEffect)
@@ -348,13 +351,12 @@ class ViewerFlowTest {
             val intent = shadowOf(c.get()).nextStartedActivity
             Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use { controller ->
                 val screen = controller.get()
-                assertTrue(screen.label("그림 뷰어").isSelected)
-                assertTrue((screen.label("없음") as RadioButton).isChecked)
-                screen.label("종이 넘김").performClick()
+                screen.assertSettingVisible("그림 뷰어")
+                assertEquals("없음", screen.settingValue("페이지 전환 효과"))
+                screen.selectOption("페이지 전환 효과", "종이 넘김")
                 controller.recreate()
-                assertTrue((controller.get().label("종이 넘김") as RadioButton).isChecked)
-                controller.get().label("텍스트 뷰어").performClick()
-                assertTrue((controller.get().label("페이드") as RadioButton).isChecked)
+                assertEquals("종이 넘김", controller.get().settingValue("페이지 전환 효과"))
+                assertEquals("페이드", controller.get().settingValue("페이지 전환 효과", 1))
             }
             c.resume()
             assertEquals(TurnEffect.FADE, app.viewerOptions().textEffect)
@@ -378,9 +380,9 @@ class ViewerFlowTest {
             c.pause()
             val intent = shadowOf(c.get()).nextStartedActivity
             Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use {
-                assertTrue(it.get().label("텍스트 뷰어").isSelected)
-                it.get().label("페이지 넘김").performClick()
-                it.get().label("없음").performClick()
+                it.get().assertSettingVisible("텍스트 뷰어")
+                it.get().selectOption("읽기 방식", "페이지 넘김")
+                it.get().selectOption("페이지 전환 효과", "없음", 1)
             }
             c.resume()
             await { c.get().views().any { it is TextPageFrame } }
@@ -437,7 +439,7 @@ class ViewerFlowTest {
             c.get().button("설정").performClick()
             val intent = shadowOf(c.get()).nextStartedActivity
             Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use {
-                assertTrue(it.get().label("그림 뷰어").isSelected)
+                it.get().assertSettingVisible("그림 뷰어")
             }
         }
         open("Books/1.png").use { c ->

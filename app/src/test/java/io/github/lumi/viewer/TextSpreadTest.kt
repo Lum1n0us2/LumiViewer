@@ -3,11 +3,11 @@ package io.github.lumi.viewer
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.RadioButton
 import android.widget.TextView
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,8 +15,10 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
@@ -26,31 +28,27 @@ class TextSpreadTest {
 
     @Test fun textAndImageSpreadPreferencesAreIndependent() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
-            fun label(title: String) = controller.get().findViewById<View>(android.R.id.content)
-                .labels().first { it.text.toString() == title }
-            fun checked(title: String) = (label(title) as RadioButton).isChecked
-
-            label("텍스트 뷰어").performClick()
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertTrue(checked("넓을 때 양면 보기"))
-            assertTrue(label("종이 넘김").getGlobalVisibleRect(Rect()))
-            label("페이지 넘김").performClick()
-            label("한 쪽씩 보기").performClick()
+            val screen = controller.get()
+            assertEquals("넓을 때 양면 보기", screen.settingValue("가로 화면", 1))
+            val effects = screen.openSetting("페이지 전환 효과", 1)
+            shadowOf(Looper.getMainLooper()).idleFor(64, TimeUnit.MILLISECONDS)
+            val paper = effects.listView.labels().first { it.text.toString() == "종이 넘김" }
+            assertTrue(paper.getGlobalVisibleRect(Rect()))
+            effects.dismiss()
+            screen.selectOption("읽기 방식", "페이지 넘김")
+            screen.selectOption("가로 화면", "한 쪽씩 보기", 1)
             assertTrue(context.viewerOptions().paged)
             assertFalse(context.viewerOptions().textWide)
             assertTrue(context.viewerOptions().wide)
-            label("그림 뷰어").performClick()
-            assertTrue(checked("넓을 때 양면 보기"))
-            label("한 쪽씩 보기").performClick()
-            label("텍스트 뷰어").performClick()
-            assertTrue(checked("한 쪽씩 보기"))
-            label("넓을 때 양면 보기").performClick()
+            assertEquals("넓을 때 양면 보기", screen.settingValue("가로 화면"))
+            screen.selectOption("가로 화면", "한 쪽씩 보기")
+            assertEquals("한 쪽씩 보기", screen.settingValue("가로 화면", 1))
+            screen.selectOption("가로 화면", "넓을 때 양면 보기", 1)
             controller.recreate()
-            assertTrue(checked("넓을 때 양면 보기"))
+            assertEquals("넓을 때 양면 보기", controller.get().settingValue("가로 화면", 1))
             assertTrue(context.viewerOptions().textWide)
             assertFalse(context.viewerOptions().wide)
-            label("그림 뷰어").performClick()
-            assertTrue(checked("한 쪽씩 보기"))
+            assertEquals("한 쪽씩 보기", controller.get().settingValue("가로 화면"))
         }
     }
 

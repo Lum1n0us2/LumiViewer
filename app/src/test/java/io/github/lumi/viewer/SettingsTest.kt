@@ -6,7 +6,10 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager.LayoutParams
+import android.widget.Button
+import android.widget.CheckBox
 import android.widget.RadioButton
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -17,10 +20,9 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w360dp-h640dp-mdpi")
 class SettingsTest {
     private fun View.all(): Sequence<View> = sequence {
         yield(this@all)
@@ -28,50 +30,112 @@ class SettingsTest {
     }
 
     private fun SettingsActivity.views() = findViewById<View>(android.R.id.content).all()
-    private fun SettingsActivity.label(name: String) =
-        views().filterIsInstance<TextView>().first { it.text.toString() == name }
-
-    private fun SettingsActivity.pick(title: String, name: String) {
-        assertTrue((label(title).parent as View).performClick())
-        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
-        val list = dialog.listView
-        val index = (0 until list.count).first { list.getItemAtPosition(it).toString() == name }
-        list.performItemClick(list.adapter.getView(index, null, list), index, index.toLong())
+    private fun AlertDialog.views() = checkNotNull(window).decorView.all()
+    private inline fun <reified T : View> AlertDialog.control() = views().filterIsInstance<T>().single()
+    private fun AlertDialog.press(which: Int = AlertDialog.BUTTON_POSITIVE) {
+        assertTrue(getButton(which).performClick())
         shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(dialog.isShowing)
-        assertTrue(label(name).isShown)
+        assertFalse(isShowing)
+    }
+
+    @Test fun oneScrollableListWithFourHeadingsAndReadOnlyVersion() {
+        Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
+            with(controller.get()) {
+                assertSettingVisible("버전 정보")
+                val titles = views().filterIsInstance<TextView>().filter { it.isAccessibilityHeading }
+                    .map { it.text.toString() }.toList()
+                assertEquals(listOf("설정", "공통", "뷰어 공통", "그림 뷰어", "텍스트 뷰어"), titles)
+                assertFalse(views().any { it is Button || it is SeekBar || it is Switch || it is RadioButton })
+                assertFalse(setting("버전 정보").isClickable)
+                assertEquals("${BuildConfig.VERSION_NAME} (v${BuildConfig.VERSION_CODE})", settingValue("버전 정보"))
+                val scroll = views().filterIsInstance<ScrollView>().single()
+                val entries = scroll.all().filter { it.isClickable }.toList()
+                assertEquals(15, entries.size)
+                for (row in entries) {
+                    assertTrue(row.height >= dp(48))
+                    val labels = row.all().filterIsInstance<TextView>().toList()
+                    assertEquals(3, labels.size)
+                    assertTrue(labels.last().text.isNotBlank())
+                    assertTrue(labels.last().textSize < labels.first().textSize)
+                }
+                assertTrue(views().filterIsInstance<TextView>().any { it.text == getString(R.string.input_description) })
+                scroll.scrollTo(0, 270)
+                assertEquals(270, scroll.scrollY)
+            }
+            controller.recreate()
+            with(controller.get()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(270, views().filterIsInstance<ScrollView>().single().scrollY)
+            }
+        }
     }
 
     @Test fun generalControlsAffectTheWindowAndRestoreSystemDefaults() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             with(controller.get()) {
-                val version = label("${BuildConfig.VERSION_NAME} (v${BuildConfig.VERSION_CODE})")
-                assertFalse(version.isClickable || (version.parent as View).isClickable)
                 assertTrue(viewerOptions().fullscreen)
-                label("시스템 상태바 표시").performClick()
-                val slider = views().filterIsInstance<SeekBar>().single()
+                selectOption("뷰어 화면", "시스템 상태바 표시")
+                val dialog = openSetting("화면 밝기")
+                val slider = dialog.control<SeekBar>()
                 assertFalse(slider.isEnabled)
-                label("시스템 밝기 연동").performClick()
+                dialog.control<CheckBox>().performClick()
                 assertTrue(slider.isEnabled)
                 slider.progress = 34
+                assertEquals(0.34f, dialog.window!!.attributes.screenBrightness, 0.001f)
+                assertTrue(dialog.views().filterIsInstance<TextView>().any { it.text.toString() == "34%" })
+                dialog.press()
                 assertEquals(0.34f, window.attributes.screenBrightness, 0.001f)
-                assertTrue(label("34%").isShown)
-                pick("화면 회전", "자동(센서)")
+                assertEquals("34%", settingValue("화면 밝기"))
+                selectOption("화면 회전", "자동(센서)")
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, requestedOrientation)
             }
             controller.recreate()
             with(controller.get()) {
                 assertEquals(0.34f, window.attributes.screenBrightness, 0.001f)
                 assertFalse(viewerOptions().fullscreen)
-                assertTrue((label("시스템 상태바 표시") as RadioButton).isChecked)
-                label("시스템 밝기 연동").performClick()
+                assertEquals("시스템 상태바 표시", settingValue("뷰어 화면"))
+                openSetting("화면 밝기").apply {
+                    control<CheckBox>().performClick()
+                    press()
+                }
                 assertEquals(LayoutParams.BRIGHTNESS_OVERRIDE_NONE, window.attributes.screenBrightness, 0f)
-                pick("화면 회전", "세로")
+                selectOption("화면 회전", "세로")
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, requestedOrientation)
-                pick("화면 회전", "가로")
+                selectOption("화면 회전", "가로")
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, requestedOrientation)
-                pick("화면 회전", "시스템 연동")
+                selectOption("화면 회전", "시스템 연동")
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, requestedOrientation)
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h568dp-night-mdpi")
+    fun cancelAndBackDiscardStagedChangesAndOptionsOpenWithoutHelp() {
+        Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
+            with(controller.get()) {
+                val prior = settings.all.toMap()
+                openSetting("화면 밝기").apply {
+                    control<CheckBox>().performClick()
+                    control<SeekBar>().progress = 72
+                    press(AlertDialog.BUTTON_NEGATIVE)
+                }
+                assertEquals(LayoutParams.BRIGHTNESS_OVERRIDE_NONE, window.attributes.screenBrightness, 0f)
+                openSetting("글자 크기").apply {
+                    views().first { it.contentDescription == "글자 키우기" }.performClick()
+                    assertTrue(views().filterIsInstance<TextView>().any { it.text.toString() == "20 sp" })
+                    cancel()
+                }
+                assertEquals("18 sp", settingValue("글자 크기"))
+                openSetting("내용 감추기").apply {
+                    control<Switch>().performClick()
+                    press(AlertDialog.BUTTON_NEGATIVE)
+                }
+                val display = openSetting("뷰어 화면")
+                assertEquals(1, display.listView.checkedItemPosition)
+                assertFalse(display.getButton(AlertDialog.BUTTON_NEUTRAL).isShown)
+                assertFalse(display.views().filterIsInstance<TextView>().any { it.text.toString() == "도움말" })
+                display.press(AlertDialog.BUTTON_NEGATIVE)
+                assertEquals(prior, settings.all)
             }
         }
     }
@@ -79,26 +143,28 @@ class SettingsTest {
     @Test fun commonEffectsUpdateBothViewersAndAllowOverrides() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             with(controller.get()) {
-                label("뷰어 공통").performClick()
-                assertTrue((label("탭 + 드래그") as RadioButton).isChecked)
-                label("음량 버튼").performClick()
-                label("종이 넘김").performClick()
+                assertEquals("탭 + 드래그", settingValue("페이지 이동"))
+                selectOption("페이지 이동", "음량 버튼")
+                selectOption("애니메이션", "종이 넘김")
                 assertEquals(PageInput.VOLUME, viewerOptions().pageInput)
+                assertTrue(views().filterIsInstance<TextView>().any { it.text == getString(R.string.volume_description) })
                 assertEquals(TurnEffect.PAPER, viewerOptions().textEffect)
                 assertEquals(TurnEffect.PAPER, viewerOptions().imageEffect)
-                label("그림 뷰어").performClick()
-                label("페이드").performClick()
-                pick("화면 맞춤", "길이에 맞춤")
-                pick("뷰어 내 정렬 방법", "무작위")
-                label("뷰어 공통").performClick()
-                assertTrue(label("뷰어별 설정").isShown)
-                assertFalse((label("페이드") as RadioButton).isChecked)
-                label("슬라이드").performClick()
+                assertEquals("종이 넘김", settingValue("페이지 전환 효과", 0))
+                assertEquals("종이 넘김", settingValue("페이지 전환 효과", 1))
+                selectOption("페이지 전환 효과", "페이드", 0)
+                selectOption("화면 맞춤", "길이에 맞춤")
+                selectOption("뷰어 내 정렬 방법", "무작위")
+                assertEquals("뷰어별 설정", settingValue("애니메이션"))
+                openSetting("애니메이션").apply {
+                    assertEquals(-1, listView.checkedItemPosition)
+                    dismiss()
+                }
+                selectOption("애니메이션", "슬라이드")
             }
             controller.recreate()
             with(controller.get()) {
-                assertTrue(label("뷰어 공통").isSelected)
-                assertTrue((label("음량 버튼") as RadioButton).isChecked)
+                assertEquals("음량 버튼", settingValue("페이지 이동"))
                 assertEquals(TurnEffect.SLIDE, viewerOptions().textEffect)
                 assertEquals(TurnEffect.SLIDE, viewerOptions().imageEffect)
                 assertEquals(ImageFit.HEIGHT, viewerOptions().imageFit)
@@ -111,15 +177,21 @@ class SettingsTest {
     fun hidingRecentsPersistsAndLegacyAndroidProtectsTheEntireWindow() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             with(controller.get()) {
-                label("뷰어 공통").performClick()
-                label("내용 감추기").performClick()
+                openSetting("내용 감추기").apply {
+                    control<Switch>().performClick()
+                    press()
+                }
                 assertTrue(settings.getBoolean(HIDE_RECENTS, false))
             }
             controller.recreate()
             with(controller.get()) {
-                assertTrue((label("내용 감추기") as Switch).isChecked)
+                assertEquals("사용 중", settingValue("내용 감추기"))
                 assertEquals(android.os.Build.VERSION.SDK_INT < 33, window.attributes.flags and LayoutParams.FLAG_SECURE != 0)
-                label("내용 감추기").performClick()
+                openSetting("내용 감추기").apply {
+                    assertTrue(control<Switch>().isChecked)
+                    control<Switch>().performClick()
+                    press()
+                }
                 assertEquals(0, window.attributes.flags and LayoutParams.FLAG_SECURE)
                 assertFalse(settings.getBoolean(HIDE_RECENTS, true))
             }

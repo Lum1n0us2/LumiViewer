@@ -21,12 +21,10 @@
     <string name="drag">드래그</string>
     <string name="tap_drag">탭 + 드래그</string>
     <string name="volume">음량 버튼</string>
-    <string name="input_help">음량 줄이기는 다음 쪽, 음량 키우기는 이전 쪽입니다.</string>
     <string name="animation">애니메이션</string>
-    <string name="animation_help">그림과 텍스트에 같은 효과를 적용합니다. 각 뷰어에서 따로 바꿀 수 있습니다.</string>
     <string name="separate_effects">뷰어별 설정</string>
     <string name="hide_recents">내용 감추기</string>
-    <string name="hide_help">최근 앱 화면에서 LumiViewer 미리보기를 감춥니다.</string>
+    <string name="hide_preview">최근 앱에서 미리보기 감추기</string>
     <string name="hide_locked">비밀번호 사용 중에는 최근 앱 미리보기를 항상 감춥니다.</string>
     <string name="hide_legacy">이 Android 버전에서는 내용 감추기를 켜면 화면 캡처도 차단됩니다.</string>
     <string name="image_fit">화면 맞춤</string>
@@ -39,5 +37,25 @@
     <string name="order_random">무작위</string>
     <string name="order_ascending">오름차순</string>
     <string name="order_descending">내림차순</string>
-    <string name="order_help">무작위로 열면 열람 기록을 남기지 않습니다.</string>
+    <string name="settings_cancel">취소</string>
+    <string name="settings_confirm">확인</string>
+    <string name="font_preview">창가에 앉아 책을 펼쳤다.</string>
+
+    <string name="version_description">괄호 안의 숫자는 앱의 빌드 번호입니다.</string>
+    <string name="rotation_description">화면을 자동으로 돌리거나 방향을 고정합니다.</string>
+    <string name="brightness_description">시스템 밝기를 따르거나 앱 밝기만 조절합니다.</string>
+    <string name="display_description">전체화면은 상태바와 내비게이션 바를 숨깁니다.</string>
+    <string name="password_description">앱을 시작하거나 다시 열 때 비밀번호를 묻습니다.</string>
+    <string name="input_description">탭, 드래그 또는 음량 버튼으로 쪽을 넘깁니다.</string>
+    <string name="volume_description">음량 줄이기는 다음 쪽, 키우기는 이전 쪽입니다.</string>
+    <string name="animation_description">그림과 텍스트의 전환 효과를 함께 바꿉니다.</string>
+    <string name="privacy_description">최근 앱 화면에서 미리보기를 숨깁니다.</string>
+    <string name="fit_description">자동은 세로로 긴 그림을 화면 폭에 맞춥니다.</string>
+    <string name="order_description">무작위로 열면 열람 기록을 남기지 않습니다.</string>
+    <string name="image_wide_description">넓은 가로 화면에서 두 쪽씩 볼 수 있습니다.</string>
+    <string name="image_effect_description">그림, ZIP 만화, PDF에만 적용합니다.</string>
+    <string name="mode_description">글을 위아래로 밀거나 쪽 단위로 넘깁니다.</string>
+    <string name="font_description">TXT와 EPUB의 본문 크기를 조절합니다.</string>
+    <string name="text_effect_description">TXT와 EPUB에서 쪽을 넘길 때 적용합니다.</string>
+    <string name="text_wide_description">페이지 넘김 모드에서 두 쪽씩 볼 수 있습니다.</string>
 </resources>
