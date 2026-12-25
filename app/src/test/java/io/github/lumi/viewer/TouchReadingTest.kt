@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.SeekBar
 import android.widget.TextView
@@ -102,6 +103,20 @@ class TouchReadingTest {
         draw(Canvas(bitmap))
     }
 
+    private fun PaperSurface.touch(down: Long, action: Int, fraction: Float) {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, fraction * width, height / 2f, 0)
+        dispatchTouchEvent(event)
+        event.recycle()
+        frames(1)
+    }
+
+    private fun PaperSurface.tap(fraction: Float) {
+        val down = SystemClock.uptimeMillis()
+        touch(down, MotionEvent.ACTION_DOWN, fraction)
+        touch(down, MotionEvent.ACTION_UP, fraction)
+        frames(ViewConfiguration.getDoubleTapTimeout() / 16 + 2)
+    }
+
     private enum class Release { TURN, RETURN, CANCEL }
 
     private fun PaperSurface.drag(
@@ -114,10 +129,7 @@ class TouchReadingTest {
         val down = SystemClock.uptimeMillis()
         fun send(action: Int, progress: Float) {
             val x = if (forward) 0.90f - progress else 0.10f + progress
-            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x * width, height * 0.5f, 0)
-            dispatchTouchEvent(event)
-            event.recycle()
-            frames(1)
+            touch(down, action, x)
         }
         send(MotionEvent.ACTION_DOWN, 0f)
         send(MotionEvent.ACTION_MOVE, 0.15f)
@@ -166,6 +178,55 @@ class TouchReadingTest {
     }
 
     private fun lines(count: Int) = (1..count).joinToString("\n") { "Line ${it.toString().padStart(3, '0')}" }
+
+    @Test fun tapShowsIntermediateFramesWhenTheWholeWindowIsDrawn() {
+        files.newFile("motion.txt").writeText(lines(100))
+        open("motion.txt").use { controller ->
+            val reader = controller.get()
+            val surface = reader.spread()
+            val root = reader.findViewById<View>(android.R.id.content)
+            fun capture() = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(reader.getColor(R.color.paper))
+                root.draw(Canvas(this))
+            }
+            val before = capture()
+            val down = SystemClock.uptimeMillis()
+            surface.touch(down, MotionEvent.ACTION_DOWN, 0.9f)
+            surface.touch(down, MotionEvent.ACTION_UP, 0.9f)
+            frames(9)
+            val lifting = capture()
+            frames(7)
+            val crossing = capture()
+            frames(18)
+            val after = capture()
+            assertFalse(before.sameAs(lifting))
+            assertFalse(lifting.sameAs(crossing))
+            assertFalse(crossing.sameAs(after))
+            assertEquals(2, reader.seek().progress)
+        }
+    }
+
+    @Test fun textEdgeTapsTurnOneSpreadAndRestoreTheOriginalPosition() {
+        files.newFile("notes.txt").writeText(lines(100))
+        open("notes.txt").use { controller ->
+            val reader = controller.get()
+            val surface = reader.spread()
+            fun text() = reader.textPages().joinToString("") { it.body() }
+            val first = text()
+            val saved = recent
+            surface.tap(0.1f)
+            assertEquals(saved, recent)
+            surface.tap(0.9f)
+            await("Right tap should turn to pages 3–4") { reader.seek().progress == 2 && reader.textPages().size == 2 }
+            assertTrue(recent.scroll > 0f)
+            assertTrue(lines(100).startsWith(first + text()))
+            assertFalse(reader.seek().isShown)
+            surface.tap(0.1f)
+            await("Left tap should restore pages 1–2") { text() == first }
+            assertEquals(0, reader.seek().progress)
+            assertEquals(saved, recent)
+        }
+    }
 
     @Test fun textDragShowsPreviewButDoesNotSaveOrReplacePagesUntilReleased() {
         files.newFile("notes.txt").writeText(lines(100))
@@ -254,7 +315,7 @@ class TouchReadingTest {
         }
     }
 
-    @Test fun zipPreviewShowsTheDestinationBeforeCommittingTheSpread() {
+    private fun withComic(test: (ReaderActivity, PaperSurface) -> Unit) {
         val page = Bitmap.createBitmap(400, 320, Bitmap.Config.ARGB_8888)
         ZipOutputStream(files.newFile("comic.zip").outputStream()).use { zip ->
             listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW).forEachIndexed { i, color ->
@@ -270,7 +331,38 @@ class TouchReadingTest {
                 reader.views().filterIsInstance<ZoomView>().count { it.width > 0 } == 2
             }
             val pair = reader.views().filterIsInstance<FacingPages>().single()
-            val surface = pair.parent as PaperSurface
+            test(reader, pair.parent as PaperSurface)
+        }
+    }
+
+    @Test fun zipTapsUseTheOuterEdgesOfTheWholeSpreadAndRespectBothEnds() {
+        withComic { reader, surface ->
+            val first = recent
+            surface.tap(0.1f)
+            reader.assertNumber("1–2 / 4", visible = false)
+            assertEquals(first, recent)
+            surface.tap(0.9f)
+            await("Right tap should open the last ZIP spread") { recent.index == 2 }
+            reader.assertNumber("3–4 / 4", visible = false)
+            val last = recent
+            surface.tap(0.9f)
+            reader.assertNumber("3–4 / 4", visible = false)
+            assertEquals(last, recent)
+            // This is the left edge of the right page, but near the middle of the spread.
+            surface.tap(0.55f)
+            reader.assertNumber("3–4 / 4", visible = true)
+            assertEquals(last, recent)
+            surface.tap(0.45f)
+            reader.assertNumber("3–4 / 4", visible = false)
+            surface.tap(0.1f)
+            await("Left tap should restore the first ZIP spread") { recent.index == 0 }
+            reader.assertNumber("1–2 / 4", visible = false)
+            assertEquals(first, recent)
+        }
+    }
+
+    @Test fun zipPreviewShowsTheDestinationBeforeCommittingTheSpread() {
+        withComic { reader, surface ->
             val pixels = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888)
             fun rightPageColor(): Int {
                 surface.render(pixels)

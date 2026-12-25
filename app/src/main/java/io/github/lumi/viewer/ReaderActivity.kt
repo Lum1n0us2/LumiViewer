@@ -1,5 +1,6 @@
 package io.github.lumi.viewer
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
@@ -217,10 +218,27 @@ open class ReaderActivity : LumiActivity() {
             show(textPage(index, pages, leaf), direction)
             return
         }
+        stepDocument(direction, fromEnd = paged && direction < 0)
+    }
+
+    private fun stepDocument(direction: Int, fromEnd: Boolean) {
         val target = spreadStart(index, spread) + direction * spread
         if (target !in 0 until document.count) return
         index = target
-        render(if (paged && direction < 0) 1f else 0f, direction)
+        render(if (fromEnd) 1f else 0f, direction)
+    }
+
+    private fun tapScrollPage(direction: Int) {
+        val view = scroll ?: return
+        if (loading || !view.isLaidOut) return
+        // Leave one line of context so a line cut by the screen edge stays readable.
+        val distance = (view.height - dp(options.font * 2)).coerceAtLeast(view.height / 2)
+        val target = (view.scrollY + direction * distance).coerceIn(0, scrollRange(view))
+        when {
+            target == view.scrollY -> stepDocument(direction, fromEnd = direction < 0)
+            ValueAnimator.areAnimatorsEnabled() -> view.smoothScrollTo(0, target)
+            else -> view.scrollTo(0, target)
+        }
     }
 
     private fun seek(value: Int) {
@@ -384,6 +402,7 @@ open class ReaderActivity : LumiActivity() {
     private fun setGestureMode() {
         body.prepare = if (effect() == TurnEffect.PAPER) ::preview else null
         body.onCenterTap = if (document.reading != null) ::toggleControls else null
+        body.onScrollPageTap = if (scroll != null) ::tapScrollPage else null
     }
 
     private fun show(page: ReaderPage, direction: Int) {
@@ -455,6 +474,7 @@ open class ReaderActivity : LumiActivity() {
     private fun showError(error: Throwable, retry: () -> Unit) {
         setControls(true)
         body.onCenterTap = null
+        body.onScrollPageTap = null
         body.showPage(errorPanel(error, retry), 0, TurnEffect.NONE)
     }
 

@@ -11,17 +11,23 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import kotlin.math.abs
-import kotlin.math.roundToLong
 
 /** A preview is detached until the turn succeeds. Cancelling never changes the reader's position. */
 internal class PagePreview(val view: View, val commit: () -> Unit)
 
 internal class PaperSurface(context: Context) : FrameLayout(context) {
+    init {
+        // A parent drawing to a software canvas can skip this container's
+        // draw() and its animated overlay if only the children need drawing.
+        setWillNotDraw(false)
+    }
+
     var prepare: ((Int, (PagePreview) -> Unit) -> Boolean)? = null
     var cancelRequest: () -> Unit = {}
+    var onScrollPageTap: ((Int) -> Unit)? = null
+    private var scrollStep = 0
     var onCenterTap: (() -> Unit)? = null
         set(value) {
             field = value
@@ -35,12 +41,21 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
             private var eligible = false
 
             override fun onDown(e: MotionEvent): Boolean {
-                eligible = e.x in width * 0.25f..width * 0.75f && !hasSelection()
+                scrollStep = 0
+                eligible = !hasSelection() && (pageTapDirection(e.x) == 0 || onScrollPageTap != null)
                 return true
             }
 
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                if (eligible && onScrollPageTap != null && !hasSelection()) {
+                    scrollStep = pageTapDirection(e.x)
+                    if (scrollStep != 0) eligible = false
+                }
+                return scrollStep != 0
+            }
+
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (!eligible || !isAttachedToWindow || hasSelection()) return false
+                if (!eligible || pageTapDirection(e.x) != 0 || !isAttachedToWindow || hasSelection()) return false
                 onCenterTap?.invoke()
                 return true
             }
@@ -120,10 +135,17 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
                     val commit = travel > slop && speed > -fling &&
                         (travel >= width * 0.3f || (travel >= context.dp(24) && speed >= fling))
                     clearTracker()
-                    settle(turn, commit)
+                    settle(turn, commit, if (commit) speed / width else -speed / width)
                     return true
                 }
                 clearTracker()
+                if (scrollStep != 0) {
+                    // TextView otherwise takes focus on UP and scrolls to its top padding.
+                    cancelChildTouch(event)
+                    onScrollPageTap?.invoke(scrollStep)
+                    scrollStep = 0
+                    return true
+                }
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
                 clearTracker()
@@ -149,12 +171,16 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
             return
         }
         // Stop the old page's swipe detector before it can also act on ACTION_UP.
+        cancelChildTouch(event)
+        parent?.requestDisallowInterceptTouchEvent(true)
+        overlay.clear()
+    }
+
+    private fun cancelChildTouch(event: MotionEvent) {
         val cancel = MotionEvent.obtain(event)
         cancel.action = MotionEvent.ACTION_CANCEL
         super.dispatchTouchEvent(cancel)
         cancel.recycle()
-        parent?.requestDisallowInterceptTouchEvent(true)
-        overlay.clear()
     }
 
     private fun attachPreview(turn: Drag, preview: PagePreview) {
@@ -176,10 +202,12 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
 
     private fun move(turn: Drag, x: Float) {
         val distance = ((downX - x) * turn.direction).coerceAtLeast(0f)
-        val edge = if (turn.direction > 0) width - x else x
-        // Ease the initial gap between the touch and the paper edge over the first few dp.
-        val grip = (distance / context.dp(40)).coerceAtMost(1f)
-        turn.progress = (edge * grip / width).coerceIn(0f, 1f)
+        // Close the initial gap smoothly, then follow the finger one to one.
+        val gap = if (turn.direction > 0) width - downX else downX
+        val catchUp = maxOf(context.dp(40).toFloat(), gap * 0.6f).coerceAtMost(width * 0.25f)
+        val t = (distance / catchUp).coerceAtMost(1f)
+        val grip = t * t * (3f - 2f * t)
+        turn.progress = ((distance + gap * grip) / width).coerceIn(0f, 1f)
         invalidate()
     }
 
@@ -196,10 +224,10 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
         canvas.translate(-incoming.scrollX.toFloat(), -incoming.scrollY.toFloat())
         incoming.draw(canvas)
         canvas.restoreToCount(save)
-        sheet.drawDrag(canvas, turn.progress)
+        sheet.drawFrame(canvas, turn.progress)
     }
 
-    private fun settle(turn: Drag, commit: Boolean) {
+    private fun settle(turn: Drag, commit: Boolean, velocity: Float = 0f) {
         turn.released = commit
         if (turn.preview == null && commit) return
         val end = if (commit) 1f else 0f
@@ -208,10 +236,11 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
             finishTurn(commit)
             return
         }
+        val motion = PaperMotion(turn.sheet?.paired == true, remaining, velocity)
         val animation = ValueAnimator.ofFloat(turn.progress, end)
         turn.animator = animation
-        animation.duration = (260 * remaining).roundToLong().coerceAtLeast(65L)
-        animation.interpolator = DecelerateInterpolator()
+        animation.duration = motion.duration
+        animation.interpolator = motion
         animation.addUpdateListener {
             turn.progress = it.animatedValue as Float
             invalidate()

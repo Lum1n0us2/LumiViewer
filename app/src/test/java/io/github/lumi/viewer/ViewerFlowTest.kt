@@ -79,6 +79,35 @@ class ViewerFlowTest {
         assertEquals(navigation, seekBar().isShown)
     }
 
+    @Test fun edgeTapsScrollOneScreenAndReturnToThePreviousChapterBottom() {
+        epub(tmp.newFile("scroll.epub"), "<p>한 화면씩 이동</p>".repeat(60))
+        open("scroll.epub").use { c ->
+            val reader = c.get()
+            fun current() = reader.views().filterIsInstance<ScrollView>().singleOrNull()
+            await { current()?.isLaidOut == true }
+            val view = checkNotNull(current())
+            fun tap(x: Float) {
+                reader.tapReader(x)
+                shadowOf(Looper.getMainLooper()).idleFor(350, TimeUnit.MILLISECONDS)
+                current()?.computeScroll()
+            }
+            tap(0.9f)
+            assertTrue(view.scrollY in view.height / 2 until view.height)
+            assertEquals(0, history?.index)
+            tap(0.1f)
+            assertEquals(0, view.scrollY)
+            val bottom = view.getChildAt(0).height - view.height
+            view.scrollTo(0, bottom)
+            tap(0.9f)
+            await { history?.index == 1 && current()?.isLaidOut == true }
+            assertEquals(0, current()?.scrollY)
+            tap(0.1f)
+            await { history?.index == 0 && current()?.isLaidOut == true }
+            assertEquals(bottom, current()?.scrollY)
+            reader.assertReaderLayout(false, false)
+        }
+    }
+
     @Test fun fullscreenScrollKeepsPositionAndEachNewOpeningStartsWithoutControls() {
         tmp.newFile("scroll.txt").writeText("스크롤 위치 확인\n".repeat(100))
         repeat(2) {

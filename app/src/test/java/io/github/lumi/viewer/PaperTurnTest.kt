@@ -63,7 +63,7 @@ class PaperTurnTest {
             assertEquals(Color.RED, start.getPixel(200, 300))
             assertEquals(if (direction > 0) Color.RED else Color.WHITE, pixel(100))
             assertEquals(if (direction > 0) Color.WHITE else Color.RED, pixel(380))
-            val shadow = (260..330).map { Color.red(pixel(it)) }.filter { it in 1..254 }
+            val shadow = (200..260).map { Color.red(pixel(it)) }.filter { it in 1..254 }
             assertTrue(shadow.distinct().size > 10)
             assertTrue(shadow.last() > shadow.first())
             assertEquals(Color.WHITE, end.getPixel(200, 300))
@@ -92,7 +92,7 @@ class PaperTurnTest {
             sheet.layout(0, 0, 400, 600)
             for (percent in listOf(0, 20, 40, 50, 60, 80, 100, 60, 20, 0)) {
                 new.draw(canvas)
-                sheet.drawDrag(canvas, percent / 100f)
+                sheet.drawFrame(canvas, percent / 100f)
                 val edge = (if (direction > 0) 100 - percent else percent) * 4
                 val message = "direction=$direction, percent=$percent, edge=$edge"
                 if (edge > 0) assertEquals(message, direction > 0, isOld(edge - 1))
@@ -111,7 +111,7 @@ class PaperTurnTest {
         for (image in listOf(frame(old, page(Color.BLUE), 1, 0.38f), frame(page(Color.BLUE), old, -1, 0.62f))) {
             fun lineAt(x: Int) = (0..65).first { Color.red(image.getPixel(x, it)) < 70 }
             assertTrue(lineAt(95) < lineAt(1) - 3)
-            assertTrue(lineAt(95) < lineAt(275) - 3)
+            assertTrue(lineAt(95) < lineAt(239) - 3)
             assertTrue(lineAt(95) >= 32)
         }
     }

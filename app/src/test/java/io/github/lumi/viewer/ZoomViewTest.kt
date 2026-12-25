@@ -91,6 +91,36 @@ class ZoomViewTest {
         assertEquals(2, toggles)
     }
 
+    @Test fun edgeTapsMoveOnceButDoubleTapZoomsAndZoomedTapsNeverTurn() {
+        val view = page()
+        val steps = mutableListOf<Int>()
+        val main = shadowOf(Looper.getMainLooper())
+        view.onPage = { steps += it }
+        fun tap(x: Float) {
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, 100f, 0)
+                view.dispatchTouchEvent(event)
+                event.recycle()
+                main.idleFor(30, TimeUnit.MILLISECONDS)
+            }
+        }
+        fun waitForTap() = main.idleFor(ViewConfiguration.getDoubleTapTimeout() + 1L, TimeUnit.MILLISECONDS)
+        tap(370f)
+        waitForTap()
+        tap(30f)
+        waitForTap()
+        assertEquals(listOf(1, -1), steps)
+        tap(370f)
+        main.idleFor(70, TimeUnit.MILLISECONDS)
+        tap(370f)
+        waitForTap()
+        assertFalse(view.canTurnPage)
+        tap(30f)
+        waitForTap()
+        assertEquals(listOf(1, -1), steps)
+    }
+
     @Test fun animatesOnlyTheVisibleDrawable() {
         val view = page()
         val first = view.drawable as Page

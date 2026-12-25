@@ -17,7 +17,9 @@ private fun View.readerSurface(): PaperSurface? {
     return null
 }
 
-internal fun ReaderActivity.tapReaderCenter() {
+internal fun ReaderActivity.tapReaderCenter() = tapReader(0.5f)
+
+internal fun ReaderActivity.tapReader(fraction: Float) {
     val surface = checkNotNull(findViewById<View>(android.R.id.content).readerSurface())
     val main = shadowOf(Looper.getMainLooper())
     fun frame() = main.idleFor(16, TimeUnit.MILLISECONDS)
@@ -31,7 +33,7 @@ internal fun ReaderActivity.tapReaderCenter() {
     val down = SystemClock.uptimeMillis()
     for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
         val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
-            surface.width / 2f, surface.height / 2f, 0)
+            surface.width * fraction, surface.height / 2f, 0)
         surface.dispatchTouchEvent(event)
         event.recycle()
         frame()

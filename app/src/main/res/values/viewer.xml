@@ -6,7 +6,8 @@
     <string name="text_mode">읽기 방식</string>
     <string name="scroll_mode">세로 스크롤</string>
     <string name="page_mode">페이지 넘김</string>
-    <string name="text_help">TXT와 EPUB에 적용됩니다. 페이지 모드에서는 화면 양쪽을 누르거나 좌우로 밀어 넘기세요.</string>
+    <string name="text_help">왼쪽 끝은 이전 쪽, 오른쪽 끝은 다음 쪽입니다. 세로 스크롤에서는 한 화면씩 이동합니다.</string>
+    <string name="image_help">왼쪽 끝은 이전 쪽, 오른쪽 끝은 다음 쪽입니다. 두 번 누르면 확대하거나 원래 크기로 돌아갑니다.</string>
     <string name="font_size">글자 크기</string>
     <string name="font_value">%1$d sp</string>
     <string name="wide_mode">가로 화면</string>

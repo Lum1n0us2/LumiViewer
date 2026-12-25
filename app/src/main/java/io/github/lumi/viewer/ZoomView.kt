@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ImageView
 import kotlin.math.abs
@@ -29,6 +30,7 @@ class ZoomView @JvmOverloads constructor(
     private var offsetY = 0f
     private var visibleToUser = false
     private var pageGesture = false
+    private var tapPending = false
     private var startX = 0f
     private var startY = 0f
     private val swipeDistance = 48f * resources.displayMetrics.density
@@ -43,9 +45,17 @@ class ZoomView @JvmOverloads constructor(
     private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
 
-        override fun onSingleTapConfirmed(e: MotionEvent) = performClick()
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            if (!tapPending || e.eventTime - e.downTime >= ViewConfiguration.getLongPressTimeout()) return false
+            tapPending = false
+            val step = pageTapDirection(e.x)
+            if (step == 0 || !canTurnPage) return performClick()
+            if (pageGesture) onPage(step)
+            return true
+        }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
+            tapPending = false
             pageGesture = false
             toggleZoom(e.x, e.y)
             return true
@@ -92,6 +102,8 @@ class ZoomView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        tapPending = false
+        pageGesture = false
         visibleToUser = false
         (drawable as? Animatable)?.stop()
         super.onDetachedFromWindow()
@@ -153,11 +165,19 @@ class ZoomView @JvmOverloads constructor(
         if (!isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                tapPending = true
                 pageGesture = zoom == 1f
                 startX = event.x
                 startY = event.y
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> pageGesture = false
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                tapPending = false
+                pageGesture = false
+            }
+            MotionEvent.ACTION_UP -> {
+                if (abs(event.x - startX) >= swipeDistance || abs(event.y - startY) >= swipeDistance)
+                    tapPending = false
+            }
         }
         pinch.onTouchEvent(event)
         taps.onTouchEvent(event)

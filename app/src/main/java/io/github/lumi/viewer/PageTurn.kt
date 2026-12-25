@@ -17,6 +17,19 @@ import kotlin.math.abs
 
 internal enum class TurnEffect { NONE, SLIDE, FADE, PAPER }
 
+// A facing page receives local coordinates. Only the outside quarters of
+// the whole reading area turn a page, including when the two widths differ.
+internal fun View.pageTapDirection(localX: Float): Int {
+    val pair = parent as? FacingPages
+    val x = if (pair == null) localX else left + localX
+    val fullWidth = pair?.width ?: width
+    return when {
+        x < fullWidth * 0.25f -> -1
+        x > fullWidth * 0.75f -> 1
+        else -> 0
+    }
+}
+
 internal fun FrameLayout.showPage(content: View, direction: Int, effect: TurnEffect) {
     val previous = getChildAt(childCount - 1)
     val keepFocus = previous?.hasFocus() == true && !isInTouchMode
@@ -119,15 +132,10 @@ internal class TextPageFrame @JvmOverloads constructor(
             event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout() || hasSelection()) return 0
         val dx = event.x - startX
         val dy = event.y - startY
-        val spread = parent as? FacingPages
-        val tapX = if (spread != null) left + startX else startX
-        val fullWidth = spread?.width ?: width
         return when {
             abs(dx) >= swipeDistance && abs(dx) > 1.5f * abs(dy) -> if (dx < 0) 1 else -1
             moved || abs(dx) > slop || abs(dy) > slop -> 0
-            tapX < fullWidth * 0.25f -> -1
-            tapX > fullWidth * 0.75f -> 1
-            else -> 0
+            else -> pageTapDirection(startX)
         }
     }
 

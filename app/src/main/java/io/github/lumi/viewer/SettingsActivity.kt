@@ -106,7 +106,9 @@ class SettingsActivity : LumiActivity() {
             full(choices(labels, effects.indexOf(selected)) {
                 settings.edit().putString(if (image) IMAGE_EFFECT else TEXT_EFFECT, effects[it].name).apply()
             })
-            if (!image) {
+            if (image) {
+                note(R.string.image_help)
+            } else {
                 line()
                 spreadOptions(TEXT_WIDE, options.textWide, R.string.text_spread_help, 16)
             }
