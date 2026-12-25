@@ -31,9 +31,11 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
     lateinit var format: String
         private set
     private var images = emptyList<LibraryEntry>()
+    val imageGroup get() = images.isNotEmpty()
+    private var imageSources = emptyMap<Uri, Int>()
     private var selectedImage: Int? = null
     private var sequence: ImageSequence? = null
-    val count get() = if (images.isNotEmpty()) images.size else media?.count ?: checkNotNull(reading).count
+    val count get() = if (imageGroup) images.size else media?.count ?: checkNotNull(reading).count
 
     fun open(folder: Uri? = null, order: ImageOrder = ImageOrder.ASCENDING, seed: Long = Random.nextLong()) {
         val file = if (uri.scheme == "lumi") {
@@ -55,8 +57,13 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
                 emptyList()
             }
             val siblings = entries.filter { !it.isFolder && it.format in imageExtensions }
-            selectedImage = siblings.indexOfFirst { it.uri == uri }.takeIf { it >= 0 }
-            if (selectedImage != null) images = siblings
+            val sources = HashMap<Uri, Int>(siblings.size)
+            siblings.forEachIndexed { index, image -> sources.putIfAbsent(image.uri, index) }
+            selectedImage = sources[uri]
+            if (selectedImage != null) {
+                images = siblings
+                imageSources = sources
+            }
         }
         applyImageOrder(order, seed)
     }
@@ -79,6 +86,19 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
     }
 
     fun zipId(index: Int) = media?.archiveImageId(sourceIndex(index))
+
+    fun bookmarkIndex(source: Int, zipId: String?, image: Uri?): Int? {
+        val current = sequence ?: return null
+        // A missing identity must never land on another image now occupying its slot.
+        val target = when {
+            image != null && zipId != null -> return null
+            image != null -> imageSources[image] ?: return null
+            zipId != null -> media?.archiveIndex(zipId) ?: return null
+            source in 0 until count -> source
+            else -> return null
+        }
+        return current.displayIndex(target)
+    }
 
     fun savedSource(recent: Recent): Int =
         recent.zipId?.let { media?.archiveIndex(it) } ?: recent.index.coerceIn(0, count - 1)

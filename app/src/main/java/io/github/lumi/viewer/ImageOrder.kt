@@ -36,8 +36,14 @@ internal fun <T> ImageOrder.sortedIndices(
     }
 }
 
+private fun IntArray.inverse(): IntArray {
+    val positions = IntArray(size)
+    forEachIndexed { position, source -> positions[source] = position }
+    return positions
+}
+
 // Publish both directions together after the worker finishes. Only metadata
-// sorts require per-image tables. PDFs always keep their native page numbers.
+// sorts need tables that grow with the size of the entire book.
 internal class ImageSequence(
     private val count: Int,
     private val order: ImageOrder,
@@ -46,11 +52,7 @@ internal class ImageSequence(
     private val sorted: IntArray?
 ) {
     private val shuffle = if (order == ImageOrder.RANDOM) ShuffledPages(count, seed, selected) else null
-    private val positions = sorted?.let { indices ->
-        val reverse = IntArray(indices.size)
-        indices.forEachIndexed { position, source -> reverse[source] = position }
-        reverse
-    }
+    private val positions = sorted?.inverse()
 
     fun sourceIndex(index: Int): Int = when (order) {
         ImageOrder.DESCENDING -> count - 1 - index
@@ -58,9 +60,12 @@ internal class ImageSequence(
         else -> sorted?.get(index) ?: index
     }
 
-    fun initialIndex(source: Int): Int = when (order) {
+    // Shuffle ignores reading history, but explicit bookmarks still target a page.
+    fun initialIndex(source: Int) = if (order == ImageOrder.RANDOM) 0 else displayIndex(source)
+
+    fun displayIndex(source: Int): Int = when (order) {
         ImageOrder.DESCENDING -> count - 1 - source
-        ImageOrder.RANDOM -> 0
+        ImageOrder.RANDOM -> checkNotNull(shuffle).indexOf(source)
         else -> positions?.get(source) ?: source
     }
 }
@@ -75,6 +80,9 @@ internal class ShuffledPages(private val count: Int, seed: Long, private val sel
     private val groups = permutation(fullGroups)
     private val pages = permutation(groupSize)
     private val tail = permutation(count % groupSize)
+    private val groupPositions = groups.inverse()
+    private val pagePositions = pages.inverse()
+    private val tailPositions = tail.inverse()
     // An incomplete last group must have a chance to appear at the start, too.
     private val start = if (tail.isEmpty()) 0 else random.nextInt(count)
     private val first = pageAt(0)
@@ -87,14 +95,23 @@ internal class ShuffledPages(private val count: Int, seed: Long, private val sel
             else fullGroups * groupSize + tail[position]
     }
 
-    operator fun get(index: Int): Int {
-        // Swap the chosen folder image into first place without dropping a page.
-        val page = pageAt(index)
-        return when {
-            selected == null -> page
-            index == 0 -> selected
-            page == selected -> first
-            else -> page
-        }
+    // Swapping the first and selected images is its own inverse.
+    private fun swapSelected(page: Int): Int = when {
+        selected == null -> page
+        page == first -> selected
+        page == selected -> first
+        else -> page
+    }
+
+    operator fun get(index: Int) = swapSelected(pageAt(index))
+
+    fun indexOf(source: Int): Int {
+        val page = swapSelected(source)
+        val complete = fullGroups * groupSize
+        val slot = if (page < complete) {
+            groupPositions[page % fullGroups] * groupSize + pagePositions[page / fullGroups]
+        } else complete + tailPositions[page - complete]
+        val index = slot - start
+        return if (index < 0) index + count else index
     }
 }

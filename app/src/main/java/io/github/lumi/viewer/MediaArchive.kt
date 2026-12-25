@@ -22,6 +22,7 @@ internal class MediaArchive(
 ) : Closeable {
     private class Page(val volume: File, val entry: NamedEntry)
     private val pages = ArrayList<Page>()
+    private val sourcesById = HashMap<String, Int>()
     private val scan = ArchiveScan(file, cacheDir, encoding)
     private var current: ZipFile? = null
     private var currentFile: File? = null
@@ -33,7 +34,7 @@ internal class MediaArchive(
 
     fun imageId(index: Int) = pages[index].entry.id
 
-    fun indexOf(id: String) = pages.indexOfFirst { it.entry.id == id }.takeIf { it >= 0 }
+    fun indexOf(id: String) = sourcesById[id]
 
     fun sortedIndices(order: ImageOrder): IntArray? = order.sortedIndices(
         pages, { it.entry.name }, { it.entry.source.time }, { it.entry.source.size }
@@ -42,6 +43,7 @@ internal class MediaArchive(
     init {
         try {
             scan.visit { volume, _, entry ->
+                sourcesById.putIfAbsent(entry.id, pages.size)
                 pages.add(Page(volume, entry))
                 false
             }

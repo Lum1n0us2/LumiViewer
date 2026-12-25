@@ -16,6 +16,7 @@ import android.view.View.GONE
 import android.view.View.VISIBLE
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -48,6 +49,11 @@ open class ReaderActivity : LumiActivity() {
     private var status: ReaderStatusBar? = null
     private lateinit var filename: TextView
     private lateinit var configure: View
+    private lateinit var bookmarkButton: ImageButton
+    private lateinit var bookmarks: Bookmarks
+    private var savedMarks = emptyList<Bookmark>()
+    private var markedScrollPositions = emptySet<Int>()
+    private var bookmarkList: AlertDialog? = null
     private lateinit var smaller: View
     private lateinit var larger: View
     private lateinit var previous: View
@@ -104,6 +110,9 @@ open class ReaderActivity : LumiActivity() {
         larger = fontButton("가+", R.string.larger, 2)
         header.addView(smaller)
         header.addView(larger)
+        bookmarkButton = icon(R.drawable.bookmark, getString(R.string.bookmarks), ::openBookmarks)
+            .apply { visibility = GONE }
+        header.addView(bookmarkButton)
         configure = settingsButton { document.media != null }.apply { visibility = GONE }
         header.addView(configure)
         body = PaperSurface(this)
@@ -167,7 +176,7 @@ open class ReaderActivity : LumiActivity() {
             // A session order (including shuffle) uses display positions.
             // Re-locate the saved image after decoding and sorting the names.
             if (zipId != null && document.format == "zip")
-                (0 until document.count).firstOrNull { document.zipId(it) == zipId } ?: savedIndex
+                document.bookmarkIndex(savedIndex ?: 0, zipId, null) ?: savedIndex
             else savedIndex
         }, { recreate() }) { restoredIndex ->
             if (order == ImageOrder.ASK && document.media != null && document.count > 1) {
@@ -202,6 +211,9 @@ open class ReaderActivity : LumiActivity() {
 
     private fun beginReading(savedIndex: Int? = null) {
         opened = true
+        val key = if (document.imageGroup) checkNotNull(imageFolder) else document.uri
+        bookmarks = Bookmarks(this, key, document.imageGroup)
+        savedMarks = bookmarks.list()
         filename.text = document.name
         configure.visibility = VISIBLE
         if (document.reading != null) {
@@ -235,6 +247,7 @@ open class ReaderActivity : LumiActivity() {
     private fun setControls(visible: Boolean) {
         controlsVisible = visible
         header.visibility = if (visible) VISIBLE else GONE
+        if (visible) updateBookmarkButton()
         footer.visibility = if (visible && opened && (document.count > 1 || paged)) VISIBLE else GONE
         status?.importantForAccessibility = if (visible) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -242,10 +255,103 @@ open class ReaderActivity : LumiActivity() {
 
     private fun toggleControls() = setControls(!controlsVisible)
 
+    private fun currentMarks(): List<Bookmark> {
+        if (!showing) return emptyList()
+        scroll?.let { view ->
+            if (!view.isLaidOut || view.height == 0) return emptyList()
+            val status = StatusPosition.scroll(view.scrollY, scrollRange(view), view.height, index, document.count)
+            return listOf(Bookmark(index, anchor = view.scrollAnchor(), leaf = status.first - 1, percent = status.percent))
+        }
+        if (paged) return (pageIndex until minOf(pageIndex + textColumns, pages.size)).map { leaf ->
+            Bookmark(index, anchor = pages.pageAnchor(leaf), leaf = leaf)
+        }
+        val first = spreadStart(index, spread)
+        return (first until minOf(first + spread, document.count)).map { page ->
+            Bookmark(document.sourceIndex(page), document.zipId(page), document.imageAt(page)?.uri)
+        }
+    }
+
+    private fun visibleSlot(mark: Bookmark, visible: List<Bookmark>): Int? {
+        if (mark.anchor != null && mark.source == index) {
+            if (paged) return (pages.pageFor(mark.anchor) - pageIndex).takeIf { it in visible.indices }
+            scroll?.let { return if (it.scrollFor(mark.anchor) == it.scrollY) 0 else null }
+        }
+        return visible.indexOfFirst(mark::samePosition).takeIf { it >= 0 }
+    }
+
+    // Map saved offsets once per layout, never once per scroll event.
+    private fun mapScrollMarks() {
+        val view = scroll ?: return
+        markedScrollPositions = savedMarks.mapNotNullTo(mutableSetOf()) {
+            if (it.source == index && it.anchor != null) view.scrollFor(it.anchor) else null
+        }
+    }
+
+    private fun updateBookmarkButton() {
+        if (!controlsVisible) return
+        bookmarkButton.visibility = if (showing) VISIBLE else View.INVISIBLE
+        if (!showing) return
+        val marked = scroll?.let { it.scrollY in markedScrollPositions } ?: run {
+            val visible = currentMarks()
+            savedMarks.any { visibleSlot(it, visible) != null }
+        }
+        if (marked != bookmarkButton.isSelected) {
+            bookmarkButton.isSelected = marked
+            bookmarkButton.setImageResource(if (marked) R.drawable.bookmark_saved else R.drawable.bookmark)
+        }
+    }
+
+    private fun openBookmarks() {
+        if (appLocked || !showing || bookmarkList?.isShowing == true) return
+        body.finishTurn()
+        val visible = currentMarks()
+        if (visible.isEmpty()) return
+        fun refresh() {
+            savedMarks = bookmarks.list()
+            mapScrollMarks()
+            updateBookmarkButton()
+        }
+        fun item(mark: Bookmark): BookmarkItem {
+            val target = mark.target(document)
+            val slot = visibleSlot(mark, visible)
+            val leaf = when {
+                mark.anchor == null -> target ?: mark.source
+                slot != null -> visible[slot].leaf
+                target == index && paged -> pages.pageFor(mark.anchor)
+                else -> mark.leaf
+            }
+            val page = if (mark.anchor != null && document.count > 1)
+                getString(R.string.bookmark_chapter, mark.source + 1, leaf + 1)
+            else getString(R.string.bookmark_page, leaf + 1)
+            val percent = if (slot != null) visible[slot].percent else mark.percent
+            val title = if (percent == null) page else getString(R.string.bookmark_scroll, page, percent)
+            val detail = when {
+                target == null -> getString(R.string.bookmark_missing)
+                document.imageGroup || (document.format == "zip" && options.showInnerName) -> pageName(target)
+                else -> null
+            }
+            return BookmarkItem(mark, target, title, detail, slot)
+        }
+        bookmarkList = bookmarkDialog(visible.map(::item), saved = {
+            savedMarks.map(::item).sortedWith(compareBy({ it.target ?: Int.MAX_VALUE },
+                { it.mark.anchor?.offset }, { it.mark.anchor?.inset }))
+        }, add = { bookmarks.add(it); refresh() }, remove = { bookmarks.remove(it); refresh() }) { entry ->
+            index = checkNotNull(entry.target)
+            setControls(false)
+            render(anchor = entry.mark.anchor)
+        }
+        bookmarkList?.setOnDismissListener { if (bookmarkList === it) bookmarkList = null }
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
         if (!::document.isInitialized) return
+        if (opened) {
+            savedMarks = bookmarks.list()
+            mapScrollMarks()
+            updateBookmarkButton()
+        }
         val updated = viewerOptions()
         val reflow = if (document.reading != null)
             updated.paged != options.paged || updated.font != options.font ||
@@ -410,15 +516,16 @@ open class ReaderActivity : LumiActivity() {
         val fraction: Float = 0f
     )
 
-    private fun render(fraction: Float = 0f, direction: Int = 0) {
+    private fun render(fraction: Float = 0f, direction: Int = 0, anchor: TextAnchor? = null) {
         body.finishTurn(false)
         pendingFraction = fraction
         scroll = null
         showing = false
+        updateBookmarkButton()
         pages = emptyList()
         pageIndex = 0
         updateControls()
-        readPage(index, fraction, direction)
+        readPage(index, fraction, direction, anchor = anchor)
     }
 
     private fun preview(direction: Int, ready: (PagePreview) -> Unit): Boolean {
@@ -447,13 +554,14 @@ open class ReaderActivity : LumiActivity() {
 
     // Preview and ordinary navigation share the same decoding and pagination path.
     // Only show() replaces the reader state, so a cancelled drag needs no rollback.
-    private fun readPage(page: Int, fraction: Float, direction: Int, preview: ((PagePreview) -> Unit)? = null) {
+    private fun readPage(page: Int, fraction: Float, direction: Int,
+                         preview: ((PagePreview) -> Unit)? = null, anchor: TextAnchor? = null) {
         val width = body.width.coerceAtLeast(1)
         val height = body.height
         val reading = document.reading
         val retry = {
             index = page
-            render(fraction)
+            render(fraction, anchor = anchor)
         }
         fun <T> read(task: () -> T, bind: (T) -> ReaderPage) {
             load(task, retry, preview != null, { error ->
@@ -477,7 +585,9 @@ open class ReaderActivity : LumiActivity() {
         if (reading != null && paged) {
             val columnWidth = width / textColumns
             read({ reading.chapter(page).paginate(this, font, columnWidth, height) }) { parts ->
-                textPage(page, parts, (fraction.coerceIn(0f, 1f) * parts.lastIndex).roundToInt())
+                val leaf = if (anchor != null) parts.pageFor(anchor)
+                    else (fraction.coerceIn(0f, 1f) * parts.lastIndex).roundToInt()
+                textPage(page, parts, leaf)
             }
         } else if (reading != null) {
             read({ reading.chapter(page) }) { chapter ->
@@ -487,8 +597,15 @@ open class ReaderActivity : LumiActivity() {
                     override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
                                                  oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
                         v.removeOnLayoutChangeListener(this)
-                        content.scrollTo(0, (scrollRange(content) * fraction).roundToInt())
+                        val y = if (anchor != null) content.scrollFor(anchor)
+                            else (scrollRange(content) * fraction).roundToInt()
+                        content.scrollTo(0, y)
+                        if (content === scroll) {
+                            mapScrollMarks()
+                            if (anchor != null) remember(scrollFraction())
+                        }
                         updateScrollStatus(content)
+                        updateBookmarkButton()
                     }
                 })
                 ReaderPage(content, page, fraction = fraction)
@@ -547,6 +664,7 @@ open class ReaderActivity : LumiActivity() {
         body.showPage(page.view, direction, effect())
         setGestureMode()
         showing = true
+        updateBookmarkButton()
         if (!shuffled && !triedPersistingAccess && document.uri.scheme == "content" &&
             !android.provider.DocumentsContract.isTreeUri(document.uri)) {
             triedPersistingAccess = true
@@ -560,15 +678,18 @@ open class ReaderActivity : LumiActivity() {
     }
 
     private fun updateStatus() {
+        scroll?.let { content ->
+            content.setOnScrollChangeListener { _, _, _, _, _ ->
+                updateScrollStatus(content)
+                updateBookmarkButton()
+            }
+        }
         val bar = status ?: return
         bar.showFile(filename.text)
         if (!options.statusMode.pages && !options.statusMode.progress) return
         val content = scroll
         when {
-            content != null -> {
-                content.setOnScrollChangeListener { _, _, _, _, _ -> updateScrollStatus(content) }
-                updateScrollStatus(content)
-            }
+            content != null -> updateScrollStatus(content)
             paged -> bar.showPosition(
                 StatusPosition.pages(pageIndex, textColumns, pages.size, index, document.count), index, document.count)
             else -> bar.showPosition(StatusPosition.pages(index, spread, document.count))
@@ -662,6 +783,8 @@ open class ReaderActivity : LumiActivity() {
     }
 
     override fun onStop() {
+        bookmarkList?.dismiss()
+        bookmarkList = null
         orderDialog?.dismiss()
         orderDialog = null
         super.onStop()
