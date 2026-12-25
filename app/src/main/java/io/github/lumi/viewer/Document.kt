@@ -44,7 +44,7 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
         } else openProviderFile()
         when (format) {
             "txt", "epub" -> reading = ReadingBook(file, format)
-            else -> media = MediaBook(file, format, context.resources, context.cacheDir)
+            else -> media = MediaBook(file, format, context.resources, context.cacheDir, context.zipEncoding())
         }
         if (media == null) return
         if (folder != null && format in imageExtensions) {
@@ -78,8 +78,13 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
         return imageAt(index)?.name ?: name
     }
 
+    fun zipId(index: Int) = media?.archiveImageId(sourceIndex(index))
+
+    fun savedSource(recent: Recent): Int =
+        recent.zipId?.let { media?.archiveIndex(it) } ?: recent.index.coerceIn(0, count - 1)
+
     fun initialIndex(recent: Recent?): Int {
-        val source = selectedImage ?: recent?.index?.coerceIn(0, count - 1) ?: return 0
+        val source = selectedImage ?: recent?.let(::savedSource) ?: return 0
         return sequence?.initialIndex(source) ?: source
     }
 
@@ -120,7 +125,7 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
             "content" -> seekableFile(signal)
             else -> throw OpenError(R.string.no_access)
         }
-        return MediaArchive.cover(file, context.cacheDir, signal::throwIfCanceled, decode)
+        return MediaArchive.cover(file, context.cacheDir, signal::throwIfCanceled, context.zipEncoding(), decode)
     }
 
     private fun seekableFile(signal: CancellationSignal? = null): File {

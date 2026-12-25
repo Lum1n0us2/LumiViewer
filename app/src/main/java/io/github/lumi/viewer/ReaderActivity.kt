@@ -155,19 +155,27 @@ open class ReaderActivity : LumiActivity() {
                 savedInstanceState.getInt("sessionIndex")
             else -> null
         }
-        whenUnlocked { openDocument(savedIndex) }
+        val zipId = savedInstanceState?.getString("zipId")
+        whenUnlocked { openDocument(savedIndex, zipId) }
     }
 
-    private fun openDocument(savedIndex: Int?) {
+    private fun openDocument(savedIndex: Int?, zipId: String?) {
         val folder = imageFolder
         val order = activeOrder
-        load({ document.open(folder, order, shuffleSeed) }, { recreate() }) {
+        load({
+            document.open(folder, order, shuffleSeed)
+            // A session order (including shuffle) uses display positions.
+            // Re-locate the saved image after decoding and sorting the names.
+            if (zipId != null && document.format == "zip")
+                (0 until document.count).firstOrNull { document.zipId(it) == zipId } ?: savedIndex
+            else savedIndex
+        }, { recreate() }) { restoredIndex ->
             if (order == ImageOrder.ASK && document.media != null && document.count > 1) {
                 waitingForOrder = true
                 body.removeAllViews()
                 promptForOrder()
             } else {
-                beginReading(savedIndex)
+                beginReading(restoredIndex)
             }
         }
     }
@@ -178,7 +186,7 @@ open class ReaderActivity : LumiActivity() {
         if (!waitingForOrder || !resumed || orderDialog != null) return
         whenUnlocked {
             if (!resumed || isFinishing || isDestroyed) return@whenUnlocked
-            val resumePage = lastRead()?.index?.takeIf { it in 1 until document.count }?.plus(1)
+            val resumePage = lastRead()?.let(document::savedSource)?.takeIf { it in 1 until document.count }?.plus(1)
             orderDialog = readingOrderDialog(document.name, document.count, document.format == "pdf", resumePage) { order ->
                 waitingForOrder = false
                 orderDialog = null
@@ -246,6 +254,7 @@ open class ReaderActivity : LumiActivity() {
             updated.imageFit != options.imageFit ||
             (updated.imageEffect == TurnEffect.PAPER && options.imageEffect != TurnEffect.PAPER)
         if (updated.screenMode != options.screenMode || updated.statusMode != options.statusMode ||
+            (updated.zipEncoding != options.zipEncoding && (!opened || document.format == "zip")) ||
             (opened && reflow) || (!opened && updated.imageOrder != options.imageOrder)) {
             recreate()
         } else {
@@ -265,6 +274,8 @@ open class ReaderActivity : LumiActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("controlsVisible", controlsVisible)
+        if (opened && document.format == "zip" && options.zipEncoding != zipEncoding())
+            outState.putString("zipId", document.zipId(index))
         sessionOrder?.let { outState.putString("sessionOrder", it.name) }
         if (opened && shuffled) {
             outState.putLong("shuffleSeed", shuffleSeed)
@@ -584,7 +595,8 @@ open class ReaderActivity : LumiActivity() {
         val record = if (image != null) {
             Recent(image.uri, image.name, checkNotNull(image.format), 0, 1, 0f, imageFolder)
         } else {
-            Recent(document.uri, document.name, document.format, document.sourceIndex(index), document.count, fraction)
+            Recent(document.uri, document.name, document.format, document.sourceIndex(index), document.count, fraction,
+                zipId = document.zipId(index))
         }
         history.remember(record)
     }

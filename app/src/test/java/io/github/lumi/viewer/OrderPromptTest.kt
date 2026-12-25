@@ -170,7 +170,8 @@ class OrderPromptTest {
             controller.get().tapReader(0.9f)
             assertEquals(70, controller.get().awaitPage(3))
         }
-        assertEquals(listOf(saved.copy(index = 3)), history)
+        assertNotNull(history.single().zipId)
+        assertEquals(saved.copy(index = 3), history.single().copy(zipId = null))
     }
 
     @Test fun descendingStartsAtTheEndEvenIfRotatedDuringTheFirstDecode() {
@@ -186,7 +187,7 @@ class OrderPromptTest {
             controller.recreate()
             assertEquals(60, controller.get().awaitPage(1))
         }
-        assertEquals(listOf(saved.copy(index = 2)), history)
+        assertEquals(saved.copy(index = 2, zipId = "0"), history.single())
     }
 
     @Test fun pdfDialogOffersOnlyPageDirectionsAndShuffleAndInheritsPrivacy() {

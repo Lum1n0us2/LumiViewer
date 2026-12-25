@@ -52,6 +52,13 @@
     <string name="image_order">뷰어 내 정렬 방법</string>
     <string name="show_inner_name">내부 파일명 표시</string>
     <string name="inner_name_description">압축파일명 대신 내부 파일명을 표시합니다.</string>
+    <string name="zip_encoding">압축파일명 인코딩</string>
+    <string name="zip_encoding_description">ZIP 안의 파일명이 깨지면 인코딩을 바꿔 보세요.</string>
+    <string name="encoding_auto">자동 감지</string>
+    <string name="encoding_utf8">UTF-8</string>
+    <string name="encoding_cp949">CP949</string>
+    <string name="encoding_euc_kr">EUC-KR</string>
+    <string name="encoding_shift_jis">Shift-JIS</string>
     <string name="option_off">OFF</string>
     <string name="option_on">ON</string>
     <string name="order_ask">선택 팝업 표시</string>

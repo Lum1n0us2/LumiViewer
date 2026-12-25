@@ -82,4 +82,16 @@ class DocumentDeviceTest {
             assertEquals("한글", text.value)
         }
     }
+
+    @Test fun koreanZipNamesUseTheWindowsMappingOnDevice() {
+        withDocument("korean-names.zip", { out ->
+            // Raw 8C 63 is 똠 in Windows-949. The fixture needs no Korean encoder.
+            ZipOutputStream(out, Charsets.ISO_8859_1).use { zip ->
+                zip.putNextEntry(ZipEntry("pages/\u008cc.png"))
+                zip.write(1)
+            }
+        }) { doc ->
+            assertEquals("똠.png", doc.pageName(0, showInnerName = true))
+        }
+    }
 }

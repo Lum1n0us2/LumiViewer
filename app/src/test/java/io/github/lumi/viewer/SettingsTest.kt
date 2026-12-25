@@ -51,7 +51,7 @@ class SettingsTest {
                 assertEquals("${BuildConfig.VERSION_NAME} (v${BuildConfig.VERSION_CODE})", settingValue("버전 정보"))
                 val scroll = views().filterIsInstance<ScrollView>().single()
                 val entries = scroll.all().filter { it.isClickable }.toList()
-                assertEquals(15, entries.size)
+                assertEquals(16, entries.size)
                 val texts = scroll.all().filterIsInstance<TextView>().map { it.text.toString() }.toList()
                 assertFalse("페이지 전환 효과" in texts)
                 fun assertSection(title: String, section: String) {
@@ -62,6 +62,8 @@ class SettingsTest {
                 assertSection("애니메이션", "뷰어 공통")
                 assertSection("탭 방향 설정", "뷰어 공통")
                 assertSection("내부 파일명 표시", "그림 뷰어")
+                assertSection("압축파일명 인코딩", "그림 뷰어")
+                assertSame(setting("압축파일명 인코딩"), entries[entries.indexOf(setting("내부 파일명 표시")) + 1])
                 for (row in entries) {
                     assertTrue(row.height >= dp(48))
                     val labels = row.all().filterIsInstance<TextView>().toList()
@@ -288,6 +290,46 @@ class SettingsTest {
                 assertTrue(setting(title).isShown)
                 selectOption(title, normal)
                 assertFalse(viewerOptions().reverseTaps)
+            }
+        }
+    }
+
+    @Test fun zipEncodingIsAvailableWithInnerNamesOffOrOnAndPersists() {
+        val title = "압축파일명 인코딩"
+        val choices = listOf("자동 감지" to ZipEncoding.AUTO, "UTF-8" to ZipEncoding.UTF8,
+            "CP949" to ZipEncoding.CP949, "EUC-KR" to ZipEncoding.EUC_KR, "Shift-JIS" to ZipEncoding.SHIFT_JIS)
+        Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
+            with(controller.get()) {
+                assertFalse(viewerOptions().showInnerName)
+                assertTrue(setting(title).isShown)
+                assertEquals("자동 감지", settingValue(title))
+                assertEquals(ZipEncoding.AUTO, viewerOptions().zipEncoding)
+                openSetting(title).apply {
+                    assertEquals(0, listView.checkedItemPosition)
+                    assertEquals(choices.map { it.first }, (0 until listView.count).map { listView.getItemAtPosition(it) })
+                    press(AlertDialog.BUTTON_NEGATIVE)
+                }
+                for ((label, encoding) in choices) {
+                    selectOption(title, label)
+                    assertEquals(label, settingValue(title))
+                    assertEquals(encoding, viewerOptions().zipEncoding)
+                }
+                selectOption("내부 파일명 표시", "ON")
+                assertTrue(setting(title).isShown)
+                assertEquals("Shift-JIS", settingValue(title))
+                selectOption(title, "CP949")
+            }
+            controller.recreate()
+            with(controller.get()) {
+                assertTrue(viewerOptions().showInnerName)
+                assertEquals(ZipEncoding.CP949, viewerOptions().zipEncoding)
+                selectOption("내부 파일명 표시", "OFF")
+                assertTrue(setting(title).isShown)
+                assertEquals("CP949", settingValue(title))
+                openSetting(title).apply {
+                    assertEquals(2, listView.checkedItemPosition)
+                    press(AlertDialog.BUTTON_NEGATIVE)
+                }
             }
         }
     }

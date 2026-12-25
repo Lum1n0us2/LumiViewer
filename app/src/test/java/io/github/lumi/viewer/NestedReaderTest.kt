@@ -143,7 +143,9 @@ class NestedReaderTest {
             select("OFF")
             reader.assertNames("C.zip", "C.zip, 2페이지")
         }
-        assertEquals(listOf(Recent(uri, "C.zip", "zip", 1, colors.size, 0f)), History(app).list())
+        val last = History(app).list().single()
+        assertTrue(last.zipId!!.contains('/'))
+        assertEquals(Recent(uri, "C.zip", "zip", 1, colors.size, 0f), last.copy(zipId = null))
     }
 
     @Test @Config(qualifiers = "w800dp-h480dp-land-mdpi")
@@ -160,7 +162,8 @@ class NestedReaderTest {
             reader.assertNames("10.png · 1.png", "10.png, 3페이지", "1.png, 4페이지")
         }
         val saved = Recent(uri, "C.zip", "zip", 2, colors.size, 0f)
-        assertEquals(listOf(saved), History(app).list())
+        val firstId = History(app).list().single().zipId!!
+        assertEquals(listOf(saved.copy(zipId = firstId)), History(app).list())
         app.settings.edit().putString(IMAGE_ORDER, ImageOrder.DESCENDING.name).apply()
         open().use { controller ->
             val reader = controller.get()
@@ -171,6 +174,47 @@ class NestedReaderTest {
             reader.awaitPages(44, 43)
             reader.assertNames("2.png · 1.png", "2.png, 3페이지", "1.png, 4페이지")
         }
-        assertEquals(listOf(saved.copy(index = 4)), History(app).list())
+        val nextId = History(app).list().single().zipId!!
+        assertTrue(firstId.substringBefore('/') != nextId.substringBefore('/'))
+        assertEquals(listOf(saved.copy(index = 4, zipId = nextId)), History(app).list())
+    }
+
+    @Test fun changingEncodingResortsAndKeepsTheActualImageAcrossReopens() {
+        // In Korean order 첫 follows 가. Reading C3 B9 as UTF-8 moves it to the front.
+        ZipOutputStream(tmp.root.resolve("C.zip").outputStream(), charset("MS949")).use { out ->
+            for ((i, name) in listOf("첫.png", "가.png").withIndex()) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(png(i))
+                out.closeEntry()
+            }
+        }
+        app.settings.edit().putString(STATUS_BAR, StatusMode.FILE.name).putBoolean(SHOW_INNER_NAME, true)
+            .putString(IMAGE_EFFECT, TurnEffect.NONE.name).apply()
+        open().use { controller ->
+            controller.get().apply {
+                awaitPages(41)
+                tapReader(0.9f)
+                awaitPages(40)
+                tapReaderCenter()
+                assertNames("첫.png", "첫.png, 2페이지")
+            }
+            controller.pause()
+            Robolectric.buildActivity(SettingsActivity::class.java).setup().use {
+                it.get().selectOption("압축파일명 인코딩", "UTF-8")
+            }
+            controller.resume()
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.get().awaitPages(40)
+            controller.get().assertNames("ù.png", "ù.png, 1페이지")
+        }
+        assertEquals(0, History(app).list().single().index)
+        app.settings.edit().putString(ZIP_ENCODING, ZipEncoding.CP949.name).apply()
+        open().use { controller ->
+            controller.get().apply {
+                awaitPages(40)
+                tapReaderCenter()
+                assertNames("첫.png", "첫.png, 2페이지")
+            }
+        }
     }
 }

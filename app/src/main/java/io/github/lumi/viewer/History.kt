@@ -13,7 +13,8 @@ internal data class Recent(
     val index: Int,
     val count: Int,
     val scroll: Float,
-    val folder: Uri? = null
+    val folder: Uri? = null,
+    val zipId: String? = null
 )
 
 internal class History(private val context: Context) {
@@ -23,7 +24,8 @@ internal class History(private val context: Context) {
             val item = array.getJSONObject(i)
             Recent(Uri.parse(item.getString("uri")), item.getString("name"), item.getString("format"),
                 item.getInt("index"), item.getInt("count"), item.getDouble("scroll").toFloat(),
-                item.optString("folder").takeIf { it.isNotEmpty() }?.let(Uri::parse))
+                item.optString("folder").takeIf { it.isNotEmpty() }?.let(Uri::parse),
+                item.optString("zipId").takeIf { it.isNotEmpty() })
         }
     }
 
@@ -53,6 +55,7 @@ internal class History(private val context: Context) {
             array.put(JSONObject().put("uri", item.uri).put("name", item.name)
                 .put("format", item.format).put("index", item.index).put("count", item.count)
                 .put("folder", item.folder?.toString())
+                .put("zipId", item.zipId)
                 .put("scroll", item.scroll.toDouble()))
         }
         context.settings.edit().putString("history", array.toString()).apply()

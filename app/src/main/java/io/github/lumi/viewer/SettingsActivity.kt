@@ -143,6 +143,9 @@ class SettingsActivity : LumiActivity() {
         }
         toggle(R.string.show_inner_name, R.string.inner_name_description, SHOW_INNER_NAME, false,
             R.string.option_off, R.string.option_on)
+        enumChoice(R.string.zip_encoding, R.string.zip_encoding_description, ZIP_ENCODING, ZipEncoding.entries,
+            ZipEncoding.AUTO, listOf(R.string.encoding_auto, R.string.encoding_utf8, R.string.encoding_cp949,
+                R.string.encoding_euc_kr, R.string.encoding_shift_jis))
     }
 
     private fun LinearLayout.text() {

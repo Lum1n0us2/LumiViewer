@@ -16,13 +16,14 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-class MediaBook(
+class MediaBook internal constructor(
     private val file: File,
     extension: String,
     private val resources: Resources,
-    cacheDir: File? = null
+    cacheDir: File? = null,
+    encoding: ZipEncoding = ZipEncoding.AUTO
 ) : Closeable {
-    private val archive = if (extension == "zip") MediaArchive(file, cacheDir) else null
+    private val archive = if (extension == "zip") MediaArchive(file, cacheDir, encoding) else null
     private val pdf = if (extension == "pdf") openPdf(file) else null
     private var closed = false
     val count = archive?.count ?: pdf?.pageCount ?: 1
@@ -30,6 +31,10 @@ class MediaBook(
     internal fun sortedIndices(order: ImageOrder): IntArray? = archive?.sortedIndices(order)
 
     internal fun archiveImageName(index: Int): String? = archive?.imageName(index)
+
+    internal fun archiveImageId(index: Int) = archive?.imageId(index)
+
+    internal fun archiveIndex(id: String) = archive?.indexOf(id)
 
     init {
         require(archive != null || pdf != null || extension in imageExtensions)

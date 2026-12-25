@@ -4,28 +4,39 @@ import java.io.Closeable
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
-import java.nio.charset.Charset
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipException
-import java.util.zip.ZipFile
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
+import org.apache.commons.compress.archivers.zip.ZipFile
 
 internal val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif")
 internal const val ZIP_PREVIEW_BYTES = 256L * 1024 * 1024
 
-internal class MediaArchive(private val file: File, cacheDir: File? = null) : Closeable {
-    private class Page(val volume: File, val entry: ZipEntry)
+private class NamedEntry(val source: ZipArchiveEntry, val name: String, val id: String)
+
+internal class MediaArchive(
+    private val file: File,
+    cacheDir: File? = null,
+    encoding: ZipEncoding = ZipEncoding.AUTO
+) : Closeable {
+    private class Page(val volume: File, val entry: NamedEntry)
     private val pages = ArrayList<Page>()
-    private val scan = ArchiveScan(file, cacheDir)
+    private val scan = ArchiveScan(file, cacheDir, encoding)
     private var current: ZipFile? = null
+    private var currentFile: File? = null
     private var closed = false
     val count get() = pages.size
 
     fun imageName(index: Int): String =
         pages[index].entry.name.substringAfterLast('/').substringAfterLast('\\')
 
+    fun imageId(index: Int) = pages[index].entry.id
+
+    fun indexOf(id: String) = pages.indexOfFirst { it.entry.id == id }.takeIf { it >= 0 }
+
     fun sortedIndices(order: ImageOrder): IntArray? = order.sortedIndices(
-        pages, { it.entry.name }, { it.entry.time }, { it.entry.size }
+        pages, { it.entry.name }, { it.entry.source.time }, { it.entry.source.size }
     )
 
     init {
@@ -45,17 +56,20 @@ internal class MediaArchive(private val file: File, cacheDir: File? = null) : Cl
         if (closed) throw IOException("파일이 닫혔습니다.")
         val page = pages[index]
         val zip = if (page.volume == file) scan.root else nestedVolume(page.volume)
-        return zip.imageBytes(page.entry, 48L * 1024 * 1024, ::checkThread)
+        return zip.imageBytes(page.entry.source, 48L * 1024 * 1024, ::checkThread)
     }
 
     private fun nestedVolume(volume: File): ZipFile {
         // Keep just the current inner volume open between page turns.
         current?.let {
-            if (it.name == volume.path) return it
+            if (currentFile == volume) return it
             it.close()
             current = null
         }
-        return openZip(volume).also { current = it }
+        return openZip(volume).also {
+            currentFile = volume
+            current = it
+        }
     }
 
     override fun close() {
@@ -70,15 +84,18 @@ internal class MediaArchive(private val file: File, cacheDir: File? = null) : Cl
 
     companion object {
         // A cover follows the same traversal as the reader but stops before later volumes.
-        fun <T : Any> cover(file: File, cacheDir: File, check: () -> Unit, decode: (ByteArray) -> T?): T? {
+        fun <T : Any> cover(
+            file: File, cacheDir: File, check: () -> Unit,
+            encoding: ZipEncoding = ZipEncoding.AUTO, decode: (ByteArray) -> T?
+        ): T? {
             var attempts = 0
             var result: T? = null
             check()
-            ArchiveScan(file, cacheDir, ZIP_PREVIEW_BYTES, check).use { scan ->
+            ArchiveScan(file, cacheDir, encoding, ZIP_PREVIEW_BYTES, check).use { scan ->
                 scan.visit { _, zip, entry ->
                     attempts++
                     result = try {
-                        decode(zip.imageBytes(entry, 16L * 1024 * 1024, check))
+                        decode(zip.imageBytes(entry.source, 16L * 1024 * 1024, check))
                     } catch (e: Exception) {
                         if (e is InterruptedException) throw e
                         check()
@@ -97,38 +114,48 @@ private fun checkThread() {
     if (Thread.currentThread().isInterrupted) throw InterruptedException()
 }
 
-private fun openZip(file: File): ZipFile = try {
-    ZipFile(file, Charsets.UTF_8)
-} catch (_: ZipException) {
-    ZipFile(file, Charset.forName("EUC-KR"))
-} catch (_: IllegalArgumentException) {
-    ZipFile(file, Charset.forName("EUC-KR"))
-}
+// Keep the raw name and read by entry offset. A decoded name is never a
+// lookup key, so two names decoding to the same text cannot swap pages.
+private fun openZip(file: File): ZipFile = ZipFile.builder()
+    .setSeekableByteChannel(file.inputStream().channel)
+    .setCharset(Charsets.ISO_8859_1)
+    .setUseUnicodeExtraFields(false)
+    .setIgnoreLocalFileHeader(true)
+    .get()
 
 // Traverse in natural order at each level so A.zip's pages stay together.
 // Bound work across the entire tree, not separately for every inner archive.
 private class ArchiveScan(
     private val rootFile: File,
     private val cacheDir: File?,
+    encoding: ZipEncoding,
     private var remainingBytes: Long = 2L * 1024 * 1024 * 1024,
     private val check: () -> Unit = ::checkThread
 ) : Closeable {
+    private val names = ZipNames(encoding)
     private val temporary = mutableListOf<File>()
     private var remainingEntries = 50_000
     private val buffer by lazy { ByteArray(64 * 1024) }
     val root = openZip(rootFile)
 
-    fun visit(page: (File, ZipFile, ZipEntry) -> Boolean) = visit(rootFile, root, 0, page)
+    fun visit(page: (File, ZipFile, NamedEntry) -> Boolean) = visit(rootFile, root, 0, "", page)
 
-    private fun visit(file: File, zip: ZipFile, depth: Int, page: (File, ZipFile, ZipEntry) -> Boolean): Boolean {
+    private fun visit(
+        file: File, zip: ZipFile, depth: Int, prefix: String, page: (File, ZipFile, NamedEntry) -> Boolean
+    ): Boolean {
         check()
-        remainingEntries -= zip.size()
-        if (remainingEntries < 0) throw IOException("ZIP에 파일이 너무 많습니다.")
-        val entries = zip.entries().asSequence().filter { entry ->
+        val entries = zip.entries.asSequence().mapNotNull { entry ->
             check()
-            val ext = entry.name.substringAfterLast('.', "").lowercase()
-            !entry.isDirectory && (ext == "zip" || ext in imageExtensions) &&
-                entry.name.split('/', '\\').none { it.startsWith('.') || it == "__MACOSX" }
+            if (--remainingEntries < 0) throw IOException("ZIP에 파일이 너무 많습니다.")
+            // Only the same two methods supported by Android's ZIP reader.
+            if (entry.method != ZipEntry.STORED && entry.method != ZipEntry.DEFLATED) return@mapNotNull null
+            val name = names.name(entry)
+            val ext = name.substringAfterLast('.', "").lowercase()
+            if (entry.isDirectory || (ext != "zip" && ext !in imageExtensions) ||
+                name.split('/', '\\').any { it.startsWith('.') || it == "__MACOSX" }) return@mapNotNull null
+            // Header offsets identify the same image even when the selected
+            // encoding reorders pages or whole nested volumes.
+            NamedEntry(entry, name, prefix + entry.localHeaderOffset)
         }.sortedWith { a, b -> comparePaths(a.name, b.name) }
         for (entry in entries) {
             check()
@@ -137,7 +164,7 @@ private class ArchiveScan(
                 continue
             }
             if (depth >= 4 || temporary.size >= 512) throw IOException("중첩 ZIP의 단계나 개수가 너무 많습니다.")
-            val child = cacheVolume(zip, entry) ?: continue
+            val child = cacheVolume(zip, entry.source) ?: continue
             // A damaged inner ZIP must not hide the next volume.
             val nested = try {
                 openZip(child)
@@ -146,14 +173,14 @@ private class ArchiveScan(
             } catch (_: IllegalArgumentException) {
                 continue
             }
-            nested.use { if (visit(child, it, depth + 1, page)) return true }
+            nested.use { if (visit(child, it, depth + 1, entry.id + "/", page)) return true }
         }
         return false
     }
 
     // ZipFile needs a seekable source. Cache the inner ZIP itself under a
     // generated private name. Never write an entry path or an image to disk.
-    private fun cacheVolume(zip: ZipFile, entry: ZipEntry): File? {
+    private fun cacheVolume(zip: ZipFile, entry: ZipArchiveEntry): File? {
         if (entry.size <= 0) return null
         if (entry.size > remainingBytes) throw IOException("중첩 ZIP의 전체 크기가 너무 큽니다.")
         remainingBytes -= entry.size
@@ -216,7 +243,7 @@ private object VolumeCache {
     }
 }
 
-private fun ZipFile.imageBytes(entry: ZipEntry, limit: Long, check: () -> Unit): ByteArray {
+private fun ZipFile.imageBytes(entry: ZipArchiveEntry, limit: Long, check: () -> Unit): ByteArray {
     if (entry.size !in 1..minOf(limit, Runtime.getRuntime().maxMemory() / 4))
         throw IOException("이미지 크기가 읽을 수 있는 범위를 벗어났습니다.")
     val data = ByteArray(entry.size.toInt())

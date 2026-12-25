@@ -44,6 +44,7 @@ open class BrowserActivity : LumiActivity() {
     private var generation = 0
     private var entries = emptyList<LibraryEntry>()
     private var grid = false
+    private var coverEncoding = ZipEncoding.AUTO
     private var newest = false
     private var ready = false
     private var popup: AlertDialog? = null
@@ -181,6 +182,12 @@ open class BrowserActivity : LumiActivity() {
     override fun onResume() {
         super.onResume()
         if (!linked) checkStorage()
+        val encoding = zipEncoding()
+        if (coverEncoding != encoding) {
+            coverEncoding = encoding
+            files.clearPreviews()
+            files.notifyDataSetChanged()
+        }
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
