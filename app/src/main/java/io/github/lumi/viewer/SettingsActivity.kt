@@ -111,6 +111,13 @@ class SettingsActivity : LumiActivity() {
         heading(R.string.reader_preferences)
         enumChoice(R.string.page_input, R.string.input_description, PAGE_INPUT, PageInput.entries, PageInput.BOTH,
             listOf(R.string.tap, R.string.drag, R.string.tap_drag, R.string.volume))
+        full(column().apply {
+            toggle(R.string.tap_direction, R.string.tap_direction_description, REVERSE_TAPS, false,
+                R.string.tap_next_right, R.string.tap_next_left)
+            summaries += {
+                visibility = if (settings.choice(PAGE_INPUT, PageInput.BOTH).allowsTap) View.VISIBLE else View.GONE
+            }
+        })
         choice(R.string.animation, R.string.animation_description,
             listOf(R.string.none, R.string.slide, R.string.fade, R.string.paper_turn), {
                 val effect = settings.choice(TEXT_EFFECT, TurnEffect.SLIDE)
@@ -160,7 +167,7 @@ class SettingsActivity : LumiActivity() {
     private fun LinearLayout.field(title: Int, description: Int, current: () -> String, open: (() -> Unit)? = null) {
         val config = resources.configuration
         val stacked = config.screenWidthDp / config.fontScale < (when (title) {
-            R.string.status_bar -> 350
+            R.string.status_bar, R.string.tap_direction -> 350
             R.string.reader_display -> 365
             else -> 310
         })

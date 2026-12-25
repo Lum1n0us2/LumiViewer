@@ -23,11 +23,12 @@ internal fun View.pageTapDirection(localX: Float): Int {
     val pair = parent as? FacingPages
     val x = if (pair == null) localX else left + localX
     val fullWidth = pair?.width ?: width
-    return when {
+    val edge = when {
         x < fullWidth * 0.25f -> -1
         x > fullWidth * 0.75f -> 1
         else -> 0
     }
+    return if (readerSurface?.reverseTaps == true) -edge else edge
 }
 
 internal fun FrameLayout.showPage(content: View, direction: Int, effect: TurnEffect) {

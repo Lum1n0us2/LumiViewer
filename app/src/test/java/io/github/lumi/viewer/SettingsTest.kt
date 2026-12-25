@@ -51,7 +51,7 @@ class SettingsTest {
                 assertEquals("${BuildConfig.VERSION_NAME} (v${BuildConfig.VERSION_CODE})", settingValue("버전 정보"))
                 val scroll = views().filterIsInstance<ScrollView>().single()
                 val entries = scroll.all().filter { it.isClickable }.toList()
-                assertEquals(13, entries.size)
+                assertEquals(14, entries.size)
                 val texts = scroll.all().filterIsInstance<TextView>().map { it.text.toString() }.toList()
                 assertFalse("페이지 전환 효과" in texts)
                 fun assertSection(title: String, section: String) {
@@ -60,6 +60,7 @@ class SettingsTest {
                 }
                 for (title in listOf("앱 화면", "상태바", "가로 화면")) assertSection(title, "공통")
                 assertSection("애니메이션", "뷰어 공통")
+                assertSection("탭 방향 설정", "뷰어 공통")
                 for (row in entries) {
                     assertTrue(row.height >= dp(48))
                     val labels = row.all().filterIsInstance<TextView>().toList()
@@ -242,6 +243,50 @@ class SettingsTest {
                 assertEquals("슬라이드", settingValue("애니메이션"))
                 assertEquals(TurnEffect.SLIDE, viewerOptions().textEffect)
                 assertEquals(TurnEffect.SLIDE, viewerOptions().imageEffect)
+            }
+        }
+    }
+
+    @Test fun tapDirectionFollowsTheInputModeWithoutLosingTheChoice() {
+        val title = "탭 방향 설정"
+        val normal = "왼쪽 이전 · 오른쪽 다음"
+        val reversed = "왼쪽 다음 · 오른쪽 이전"
+        Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
+            fun visibleRows() = controller.get().views().filter { it.isShown && it.isClickable }.toList()
+            with(controller.get()) {
+                assertEquals(normal, settingValue(title))
+                assertFalse(viewerOptions().reverseTaps)
+                val rows = visibleRows()
+                assertSame(setting(title), rows[rows.indexOf(setting("페이지 이동")) + 1])
+                openSetting(title).apply {
+                    assertEquals(0, listView.checkedItemPosition)
+                    assertEquals(listOf(normal, reversed), (0 until listView.count).map { listView.getItemAtPosition(it) })
+                    press(AlertDialog.BUTTON_NEGATIVE)
+                }
+                assertFalse(viewerOptions().reverseTaps)
+                selectOption(title, reversed)
+                assertTrue(viewerOptions().reverseTaps)
+                for (mode in listOf("드래그", "음량 버튼")) {
+                    selectOption("페이지 이동", mode)
+                    assertFalse(setting(title).isShown)
+                    val visible = visibleRows()
+                    assertSame(setting("애니메이션"), visible[visible.indexOf(setting("페이지 이동")) + 1])
+                }
+            }
+            controller.recreate()
+            with(controller.get()) {
+                assertFalse(setting(title).isShown)
+                selectOption("페이지 이동", "탭")
+                assertTrue(setting(title).isShown)
+                assertEquals(reversed, settingValue(title))
+                openSetting(title).apply {
+                    assertEquals(1, listView.checkedItemPosition)
+                    press(AlertDialog.BUTTON_NEGATIVE)
+                }
+                selectOption("페이지 이동", "탭 + 드래그")
+                assertTrue(setting(title).isShown)
+                selectOption(title, normal)
+                assertFalse(viewerOptions().reverseTaps)
             }
         }
     }

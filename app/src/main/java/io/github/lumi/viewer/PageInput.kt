@@ -11,8 +11,12 @@ internal enum class PageInput {
 
 // Resolve the setting at gesture time, including on both pages of a spread.
 // Returning from settings need not recreate the page or discard its zoom.
-internal val View.readerPageInput: PageInput
+internal val View.readerSurface: PaperSurface?
     get() {
+        if (this is PaperSurface) return this
         val host = (parent as? FacingPages)?.parent ?: parent
-        return (host as? PaperSurface)?.pageInput ?: PageInput.BOTH
+        return host as? PaperSurface
     }
+
+internal val View.readerPageInput: PageInput
+    get() = readerSurface?.pageInput ?: PageInput.BOTH

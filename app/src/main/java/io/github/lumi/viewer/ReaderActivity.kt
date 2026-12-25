@@ -500,6 +500,7 @@ open class ReaderActivity : LumiActivity() {
 
     private fun setGestureMode() {
         body.pageInput = options.pageInput
+        body.reverseTaps = options.reverseTaps
         body.prepare = if (effect() == TurnEffect.PAPER) ::preview else null
         body.onCenterTap = if (document.reading != null) ::toggleControls else null
         body.onScrollPageTap = if (scroll != null) ::tapScrollPage else null

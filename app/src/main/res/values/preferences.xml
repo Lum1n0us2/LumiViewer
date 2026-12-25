@@ -33,6 +33,9 @@
     <string name="tap">탭</string>
     <string name="drag">드래그</string>
     <string name="tap_drag">탭 + 드래그</string>
+    <string name="tap_direction">탭 방향 설정</string>
+    <string name="tap_next_right">왼쪽 이전 · 오른쪽 다음</string>
+    <string name="tap_next_left">왼쪽 다음 · 오른쪽 이전</string>
     <string name="volume">음량 버튼</string>
     <string name="animation">애니메이션</string>
     <string name="separate_values">뷰어별 설정</string>
@@ -62,6 +65,7 @@
     <string name="status_description">시각을 표시하면 배터리 잔량도 함께 보입니다.</string>
     <string name="password_description">앱을 시작하거나 다시 열 때 비밀번호를 묻습니다.</string>
     <string name="input_description">탭, 드래그 또는 음량 버튼으로 쪽을 넘깁니다.</string>
+    <string name="tap_direction_description">화면 양쪽 가장자리를 탭할 때만 적용됩니다.</string>
     <string name="volume_description">음량 줄이기는 다음 쪽, 키우기는 이전 쪽입니다.</string>
     <string name="animation_description">그림과 텍스트의 전환 효과를 함께 바꿉니다.</string>
     <string name="privacy_description">최근 앱 화면에서 미리보기를 숨깁니다.</string>

@@ -9,6 +9,7 @@ internal const val PAGED = "paged"
 internal const val WIDE = "wide"
 internal const val TEXT_WIDE = "textWide"
 internal const val PAGE_INPUT = "pageInput"
+internal const val REVERSE_TAPS = "reverseTaps"
 internal const val IMAGE_FIT = "imageFit"
 internal const val IMAGE_ORDER = "imageOrder"
 internal const val STATUS_BAR = "statusBar"
@@ -54,6 +55,7 @@ internal data class ViewerOptions(
     val imageEffect: TurnEffect,
     val textWide: Boolean = true,
     val pageInput: PageInput = PageInput.BOTH,
+    val reverseTaps: Boolean = false,
     val imageFit: ImageFit = ImageFit.AUTO,
     val imageOrder: ImageOrder = ImageOrder.ASCENDING,
     val screenMode: ScreenMode = ScreenMode.FULLSCREEN,
@@ -69,6 +71,7 @@ internal fun Context.viewerOptions() = with(settings) {
         choice(IMAGE_EFFECT, TurnEffect.SLIDE),
         getBoolean(TEXT_WIDE, true),
         choice(PAGE_INPUT, PageInput.BOTH),
+        getBoolean(REVERSE_TAPS, false),
         choice(IMAGE_FIT, ImageFit.AUTO),
         imageOrderPreference(),
         screenMode(),

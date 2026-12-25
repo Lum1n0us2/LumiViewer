@@ -63,6 +63,16 @@ class PageInputTest {
         }
     }
 
+    private fun checkReversedEdges() {
+        surface.pageInput = PageInput.BOTH
+        surface.reverseTaps = true
+        steps.clear()
+        touch(40f)
+        touch(560f)
+        assertEquals(listOf(1, -1), steps)
+        steps.clear()
+    }
+
     @Test fun pagedTextRespectsModeForPaperPreviewAndRegularTurnsButKeepsArrowKeys() {
         val page = TextPageFrame(app) { steps += it }
         display(page)
@@ -73,7 +83,13 @@ class PageInputTest {
         }
         checkModes()
         assertEquals(listOf(-1, -1), previews)
+        checkReversedEdges()
+        touch(40f, 450f)
+        assertEquals(listOf(-1), steps)
+        assertEquals(listOf(-1, -1, -1), previews)
+        steps.clear()
         surface.pageInput = PageInput.VOLUME
+        touch(40f)
         page.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
         assertEquals(listOf(1), steps)
     }
@@ -87,10 +103,12 @@ class PageInputTest {
         display(spreadView(app, pages, { "book.zip" }, 0, onPage = { steps += it },
             errorView = { throw it }, onToggle = { toggles++ }))
         checkModes()
+        checkReversedEdges()
         assertEquals(0, toggles)
         surface.pageInput = PageInput.VOLUME
         touch(330f)
         assertEquals(1, toggles)
+        assertTrue(steps.isEmpty())
     }
 
     @Test fun scrollTextRestrictsEdgeTapsButKeepsVerticalScrolling() {
@@ -106,5 +124,6 @@ class PageInputTest {
         touch(300f, endY = 30f)
         assertTrue(scroll.scrollY > 0)
         assertEquals(listOf(1, 1), steps)
+        checkReversedEdges()
     }
 }

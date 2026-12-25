@@ -132,8 +132,35 @@ class ViewerFlowTest {
         }
     }
 
+    @Test fun changingTapDirectionAppliesOnReturnWithoutReopeningTheBook() {
+        app.settings.edit().putBoolean(PAGED, true).putString(TEXT_EFFECT, TurnEffect.NONE.name).apply()
+        tmp.newFile("tap.txt").writeText("다음 쪽으로 넘기기\n".repeat(150))
+        open("tap.txt").use { controller ->
+            val reader = controller.get()
+            fun page() = reader.views().filterIsInstance<TextPageFrame>().singleOrNull()
+            await { page()?.isLaidOut == true }
+            reader.tapReader(0.9f)
+            assertEquals(1, reader.seekBar().progress)
+            val current = checkNotNull(page())
+            controller.pause()
+            Robolectric.buildActivity(SettingsActivity::class.java).setup().use {
+                it.get().selectOption("탭 방향 설정", "왼쪽 다음 · 오른쪽 이전")
+            }
+            controller.resume()
+            assertSame(current, page())
+            reader.tapReader(0.1f)
+            assertEquals(2, reader.seekBar().progress)
+            reader.tapReader(0.9f)
+            assertEquals(1, reader.seekBar().progress)
+            reader.tapReaderCenter()
+            reader.button("다음 페이지").performClick()
+            assertEquals(2, reader.seekBar().progress)
+        }
+    }
+
     @Test fun volumeKeysTurnOncePerPressInPagedAndScrollingText() {
         app.settings.edit().putString(PAGE_INPUT, PageInput.VOLUME.name)
+            .putBoolean(REVERSE_TAPS, true)
             .putString(TEXT_EFFECT, TurnEffect.NONE.name).putBoolean(PAGED, true).apply()
         tmp.newFile("volume.txt").writeText("음량 키로 읽기\n".repeat(150))
         open("volume.txt").use { controller ->

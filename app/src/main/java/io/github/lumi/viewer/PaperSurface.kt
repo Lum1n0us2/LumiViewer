@@ -25,6 +25,7 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
     }
 
     var pageInput: PageInput = PageInput.BOTH
+    var reverseTaps = false
     var prepare: ((Int, (PagePreview) -> Unit) -> Boolean)? = null
     var cancelRequest: () -> Unit = {}
     var onScrollPageTap: ((Int) -> Unit)? = null
