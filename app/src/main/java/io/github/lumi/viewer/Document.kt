@@ -72,6 +72,12 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
 
     fun imageAt(index: Int) = if (index in images.indices) images[sourceIndex(index)] else null
 
+    // The displayed name can change per page. History always identifies the outer file.
+    fun pageName(index: Int, showInnerName: Boolean): String {
+        if (showInnerName && format == "zip") return media?.archiveImageName(sourceIndex(index)) ?: name
+        return imageAt(index)?.name ?: name
+    }
+
     fun initialIndex(recent: Recent?): Int {
         val source = selectedImage ?: recent?.index?.coerceIn(0, count - 1) ?: return 0
         return sequence?.initialIndex(source) ?: source

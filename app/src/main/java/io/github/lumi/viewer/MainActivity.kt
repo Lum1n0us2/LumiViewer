@@ -2,7 +2,8 @@ package io.github.lumi.viewer
 
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Typeface
+import android.graphics.text.LineBreaker
+import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
@@ -32,7 +33,9 @@ class MainActivity : BrowserActivity() {
         val page = column()
         val header = row().apply { setPadding(dp(4), 0, dp(4), 0) }
         folderTab = tab(R.string.folders) { selectTab(false) }
-        recentTab = tab(R.string.recent) { selectTab(true) }
+        recentTab = tab(R.string.recent) { selectTab(true) }.apply {
+            if (Build.VERSION.SDK_INT >= 29) breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
+        }
         val narrow = resources.configuration.screenWidthDp < 360
         header.addView(folderTab, LinearLayout.LayoutParams(0, WRAP_CONTENT, if (narrow) 2f else 1f))
         header.addView(recentTab, LinearLayout.LayoutParams(0, WRAP_CONTENT, if (narrow) 3f else 1f))
@@ -103,19 +106,24 @@ class MainActivity : BrowserActivity() {
         }
         for (item in items) {
             val line = row()
-            val file = column().apply {
+            val file = row().apply {
                 pressable { open(item) }
-                setPadding(0, dp(16), dp(8), dp(16))
+                minimumHeight = dp(52)
+                setPadding(0, dp(6), dp(8), dp(6))
             }
-            file.full(label(item.name, 17, true).apply {
+            file.expand(label(item.name, 16).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.MIDDLE
             })
-            val page = if (item.count > 1) "   ${item.index + 1} / ${item.count}" else ""
-            file.full(label(item.format.uppercase() + page, 14).apply {
-                typeface = Typeface.MONOSPACE
-                setTextColor(getColor(if (item.count > 1) R.color.link else R.color.muted))
-            }, 4)
+            if (item.count > 1) {
+                file.addView(label(getString(R.string.page_number, item.index + 1, item.count), 14).apply {
+                    setTextColor(getColor(R.color.link))
+                    fontFeatureSettings = "tnum"
+                    setPaddingRelative(dp(10), 0, 0, 0)
+                    maxWidth = resources.displayMetrics.widthPixels * 2 / 5
+                    gravity = Gravity.END
+                })
+            }
             line.expand(file)
             line.addView(icon(R.drawable.close, getString(R.string.forget, item.name)) {
                 history.remove(item.uri)

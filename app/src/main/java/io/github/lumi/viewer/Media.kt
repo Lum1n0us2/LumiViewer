@@ -29,6 +29,8 @@ class MediaBook(
 
     internal fun sortedIndices(order: ImageOrder): IntArray? = archive?.sortedIndices(order)
 
+    internal fun archiveImageName(index: Int): String? = archive?.imageName(index)
+
     init {
         require(archive != null || pdf != null || extension in imageExtensions)
         if (count == 0) {

@@ -12,6 +12,7 @@ internal const val PAGE_INPUT = "pageInput"
 internal const val REVERSE_TAPS = "reverseTaps"
 internal const val IMAGE_FIT = "imageFit"
 internal const val IMAGE_ORDER = "imageOrder"
+internal const val SHOW_INNER_NAME = "showInnerName"
 internal const val STATUS_BAR = "statusBar"
 
 // Date, size and extension sorts are local to one reading session.
@@ -59,7 +60,8 @@ internal data class ViewerOptions(
     val imageFit: ImageFit = ImageFit.AUTO,
     val imageOrder: ImageOrder = ImageOrder.ASCENDING,
     val screenMode: ScreenMode = ScreenMode.FULLSCREEN,
-    val statusMode: StatusMode = StatusMode.CLOCK_FILE_PAGE
+    val statusMode: StatusMode = StatusMode.CLOCK_FILE_PAGE,
+    val showInnerName: Boolean = false
 )
 
 internal fun Context.viewerOptions() = with(settings) {
@@ -75,6 +77,7 @@ internal fun Context.viewerOptions() = with(settings) {
         choice(IMAGE_FIT, ImageFit.AUTO),
         imageOrderPreference(),
         screenMode(),
-        choice(STATUS_BAR, StatusMode.CLOCK_FILE_PAGE)
+        choice(STATUS_BAR, StatusMode.CLOCK_FILE_PAGE),
+        getBoolean(SHOW_INNER_NAME, false)
     )
 }

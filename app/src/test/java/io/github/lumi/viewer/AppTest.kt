@@ -25,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
 
@@ -122,10 +123,36 @@ class AppTest {
             History(app).remember(Recent(uri, "이어서.txt", "txt", 1, 3, 0.25f))
             controller.resume()
             assertTrue(home.labelled("이어서.txt").isShown)
-            assertTrue(home.labelled("TXT   2 / 3").isShown)
+            assertTrue(home.labelled("2 / 3").isShown)
             home.control("이어서.txt 기록 삭제").performClick()
             assertTrue(home.labelled("아직 연 파일이 없습니다").isShown)
             assertTrue(History(app).list().isEmpty())
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun compactRecentRowsKeepPageCountsBesideLongNamesAndSkipSinglePageMetadata() {
+        val book = Recent(uri, "바다로 가는 기차를 타고 떠난 긴 여행 이야기 10권.zip", "zip", 120, 300, 0f)
+        val image = Recent(Uri.withAppendedPath(uri, "1"), "사진.png", "png", 0, 1, 0f)
+        History(app).apply { remember(image); remember(book) }
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val home = controller.get()
+            home.labelled("최근 파일").performClick()
+            shadowOf(Looper.getMainLooper()).idleFor(64, java.util.concurrent.TimeUnit.MILLISECONDS)
+            val name = home.labelled(book.name)
+            val pages = home.labelled("121 / 300")
+            val row = name.parent as View
+            assertSame(row, pages.parent)
+            assertTrue(name.width > 0 && name.right <= pages.left && pages.right <= row.width)
+            assertTrue(name.layout.getEllipsisCount(0) > 0)
+            assertEquals(1, pages.lineCount)
+            assertTrue(row.height in home.dp(48)..home.dp(56))
+            assertEquals(listOf(book.name, "121 / 300"), views(row).filterIsInstance<TextView>().map { it.text.toString() }.toList())
+            val single = home.labelled(image.name).parent as View
+            assertEquals(1, views(single).filterIsInstance<TextView>().count())
+            assertEquals(row.height, single.height)
+            assertTrue(row.performClick())
+            assertEquals(book.uri, shadowOf(home).nextStartedActivity.data)
         }
     }
 

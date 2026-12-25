@@ -51,7 +51,7 @@ class SettingsTest {
                 assertEquals("${BuildConfig.VERSION_NAME} (v${BuildConfig.VERSION_CODE})", settingValue("버전 정보"))
                 val scroll = views().filterIsInstance<ScrollView>().single()
                 val entries = scroll.all().filter { it.isClickable }.toList()
-                assertEquals(14, entries.size)
+                assertEquals(15, entries.size)
                 val texts = scroll.all().filterIsInstance<TextView>().map { it.text.toString() }.toList()
                 assertFalse("페이지 전환 효과" in texts)
                 fun assertSection(title: String, section: String) {
@@ -61,6 +61,7 @@ class SettingsTest {
                 for (title in listOf("앱 화면", "상태바", "가로 화면")) assertSection(title, "공통")
                 assertSection("애니메이션", "뷰어 공통")
                 assertSection("탭 방향 설정", "뷰어 공통")
+                assertSection("내부 파일명 표시", "그림 뷰어")
                 for (row in entries) {
                     assertTrue(row.height >= dp(48))
                     val labels = row.all().filterIsInstance<TextView>().toList()
@@ -304,6 +305,9 @@ class SettingsTest {
                 assertEquals("종이 넘김", settingValue("애니메이션"))
                 selectOption("화면 맞춤", "길이에 맞춤")
                 selectOption("뷰어 내 정렬 방법", "무작위")
+                assertEquals("OFF", settingValue("내부 파일명 표시"))
+                assertFalse(viewerOptions().showInnerName)
+                selectOption("내부 파일명 표시", "ON")
             }
             controller.recreate()
             with(controller.get()) {
@@ -312,6 +316,10 @@ class SettingsTest {
                 assertEquals(TurnEffect.PAPER, viewerOptions().imageEffect)
                 assertEquals(ImageFit.HEIGHT, viewerOptions().imageFit)
                 assertEquals(ImageOrder.RANDOM, viewerOptions().imageOrder)
+                assertEquals("ON", settingValue("내부 파일명 표시"))
+                assertTrue(viewerOptions().showInnerName)
+                selectOption("내부 파일명 표시", "OFF")
+                assertFalse(viewerOptions().showInnerName)
             }
         }
     }

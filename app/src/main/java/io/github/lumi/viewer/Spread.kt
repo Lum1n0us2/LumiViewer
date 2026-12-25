@@ -18,6 +18,16 @@ internal fun spreadStart(index: Int, size: Int): Int {
 
 internal class FacingPages(context: Context) : LinearLayout(context)
 
+// The name preference can change while a zoomed image stays on screen.
+internal fun View.updateImageNames(first: Int, name: (Int) -> String) {
+    fun describe(view: View, index: Int) {
+        if (view is ZoomView) view.contentDescription = "${name(index)}, ${index + 1}페이지"
+    }
+    if (this is FacingPages) {
+        for (i in 0 until childCount) describe(getChildAt(i), first + i)
+    } else describe(this, first)
+}
+
 internal fun spreadView(
     context: Context,
     pages: List<Result<Drawable>>,
@@ -32,15 +42,13 @@ internal fun spreadView(
     fun page(index: Int, alignment: Int): View {
         val image = pages[index].getOrElse { return errorView(it) }
         return ZoomView(context, alignment).apply {
-            contentDescription = "${name(first + index)}, ${first + index + 1}페이지"
             this.onPage = onPage
             this.onToggle = onToggle
             fitMode = fit
             setImageDrawable(image)
         }
     }
-    if (pages.size == 1) return page(0, Gravity.CENTER_HORIZONTAL)
-    return FacingPages(context).apply {
+    val view = if (pages.size == 1) page(0, Gravity.CENTER_HORIZONTAL) else FacingPages(context).apply {
         orientation = LinearLayout.HORIZONTAL
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         // Keep a pinch crossing the spine on the page where it began.
@@ -48,4 +56,6 @@ internal fun spreadView(
         addView(page(0, Gravity.END), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
         addView(page(1, Gravity.START), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
     }
+    view.updateImageNames(first, name)
+    return view
 }

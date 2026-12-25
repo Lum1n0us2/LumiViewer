@@ -73,6 +73,7 @@ class ImageSortTest {
                 assertEquals(order.name, expected, book.sources())
                 assertEquals(expected.indexOf(1), book.initialIndex(null))
                 assertEquals(uri, book.imageAt(book.initialIndex(null))?.uri)
+                assertEquals(names[expected.first()], book.pageName(0, showInnerName = true))
             }
             book.applyImageOrder(ImageOrder.RANDOM, 42L)
             val shuffled = book.sources()
@@ -125,10 +126,14 @@ class ImageSortTest {
                 assertEquals(0, book.initialIndex(null))
                 for ((position, source) in expected.withIndex()) {
                     assertEquals(position, book.initialIndex(recent.copy(index = source)))
+                    assertEquals(names[source], book.pageName(position, showInnerName = true))
+                    assertEquals("book.zip", book.pageName(position, showInnerName = false))
                     val page = book.renderImage(position, 16, 16, 1, software = true) as BitmapDrawable
                     assertEquals(colors[source], page.bitmap.getPixel(8, 8))
                 }
             }
+            book.applyImageOrder(ImageOrder.RANDOM, 42L)
+            for (i in names.indices) assertEquals(names[book.sourceIndex(i)], book.pageName(i, showInnerName = true))
         }
         Document(app, uri).use { book ->
             book.open(order = ImageOrder.SIZE_ASCENDING)

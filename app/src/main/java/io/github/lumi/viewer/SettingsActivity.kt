@@ -141,6 +141,8 @@ class SettingsActivity : LumiActivity() {
         }) {
             settings.edit().putString(IMAGE_ORDER, imageOrderChoices[it].first.name).apply()
         }
+        toggle(R.string.show_inner_name, R.string.inner_name_description, SHOW_INNER_NAME, false,
+            R.string.option_off, R.string.option_on)
     }
 
     private fun LinearLayout.text() {

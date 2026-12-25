@@ -15,6 +15,8 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsProvider
 import android.provider.Settings
+import android.text.format.DateFormat
+import android.text.format.Formatter
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -33,6 +35,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.FileNotFoundException
+import java.util.Date
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -358,6 +361,54 @@ class BrowserTest {
             restored.awaitEntries()
             assertTrue(Library(restored).roots().isEmpty())
             assertTrue(restored.contentResolver.persistedUriPermissions.isEmpty())
+        }
+    }
+
+    @Test fun compactFileGridKeepsNamesAndFolderDatesAndRestoresListDetails() {
+        val books = storage.newFolder("Books")
+        val folder = books.resolve("Archive").apply { mkdir() }
+        val names = listOf("A.part.TXT", "B.pdf", "C.epub", "D.txt", "E.txt")
+        names.forEach { books.resolve(it).writeBytes(ByteArray(2048)) }
+        mountTestVolume(storage.root)
+        setAccess(true)
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val home = controller.get()
+            home.awaitEntries("Books").open("Books")
+            val expected = listOf(folder.name) + names
+            val grid = home.awaitEntries(*expected.toTypedArray())
+            shadowOf(Looper.getMainLooper()).idleFor(64, TimeUnit.MILLISECONDS)
+            fun labels(cell: View) = home.views(cell).filterIsInstance<TextView>()
+                .filter { it.visibility == View.VISIBLE }.map { it.text.toString() }.toList()
+            fun date(modified: Long) = DateFormat.getDateFormat(home).format(Date(modified))
+            val file = books.resolve(names.first())
+            val detail = "TXT · ${Formatter.formatShortFileSize(home, file.length())} · ${date(file.lastModified())}"
+            val folderLabels = listOf(folder.name, date(folder.lastModified()))
+            assertEquals(listOf(file.name, detail), labels(grid.getChildAt(1)))
+
+            home.tap("격자로 보기")
+            shadowOf(Looper.getMainLooper()).idleFor(64, TimeUnit.MILLISECONDS)
+            assertTrue(grid.numColumns in 2 until expected.size)
+            assertEquals(folderLabels, labels(grid.getChildAt(0)))
+            names.forEachIndexed { index, name ->
+                assertEquals(listOf(name), labels(grid.getChildAt(index + 1)))
+            }
+            val firstRow = grid.getChildAt(0)
+            val mixed = grid.getChildAt(grid.numColumns - 1)
+            val fileOnly = grid.getChildAt(grid.numColumns)
+            assertEquals(firstRow.bottom, mixed.bottom)
+            assertTrue(fileOnly.top >= firstRow.bottom)
+            assertTrue(fileOnly.height < mixed.height)
+
+            val recycled = grid.adapter.getView(0, null, grid)
+            for (position in listOf(grid.numColumns, 1, 0)) {
+                assertSame(recycled, grid.adapter.getView(position, recycled, grid))
+                assertEquals(labels(grid.getChildAt(position)), labels(recycled))
+            }
+            home.tap("목록으로 보기")
+            shadowOf(Looper.getMainLooper()).idleFor(64, TimeUnit.MILLISECONDS)
+            assertEquals(1, grid.numColumns)
+            assertEquals(folderLabels, labels(grid.getChildAt(0)))
+            assertEquals(listOf(file.name, detail), labels(grid.getChildAt(1)))
         }
     }
 

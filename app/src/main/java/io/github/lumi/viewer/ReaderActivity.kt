@@ -249,8 +249,16 @@ open class ReaderActivity : LumiActivity() {
             (opened && reflow) || (!opened && updated.imageOrder != options.imageOrder)) {
             recreate()
         } else {
+            val rename = opened && document.format == "zip" && options.showInnerName != updated.showInnerName
             options = updated
             promptForOrder()
+            if (rename) {
+                filename.text = displayName(index)
+                if (showing) {
+                    body.getChildAt(0)?.updateImageNames(spreadStart(index, spread), ::pageName)
+                    updateStatus()
+                } else status?.showFile(filename.text)
+            }
             if (showing) setGestureMode()
         }
     }
@@ -416,6 +424,16 @@ open class ReaderActivity : LumiActivity() {
         return true
     }
 
+    private fun pageName(page: Int) = document.pageName(page, options.showInnerName)
+
+    private fun displayName(page: Int): String {
+        if (options.showInnerName && document.format == "zip" && spread == 2) {
+            val first = spreadStart(page, spread)
+            if (first + 1 < document.count) return "${pageName(first)} · ${pageName(first + 1)}"
+        }
+        return pageName(page)
+    }
+
     // Preview and ordinary navigation share the same decoding and pagination path.
     // Only show() replaces the reader state, so a cancelled drag needs no rollback.
     private fun readPage(page: Int, fraction: Float, direction: Int, preview: ((PagePreview) -> Unit)? = null) {
@@ -434,7 +452,7 @@ open class ReaderActivity : LumiActivity() {
                     showing = false
                     pages = emptyList()
                     pageIndex = 0
-                    filename.text = document.imageAt(page)?.name ?: document.name
+                    filename.text = displayName(page)
                     updateControls()
                     showError(error, retry)
                 })
@@ -468,7 +486,7 @@ open class ReaderActivity : LumiActivity() {
             val first = spreadStart(page, spread)
             val size = minOf(spread, document.count - first)
             val software = options.imageEffect == TurnEffect.PAPER
-            if (preview == null) filename.text = document.imageAt(page)?.name ?: document.name
+            if (preview == null) filename.text = displayName(page)
             read({
                 val images = List(size) { offset ->
                     try {
@@ -483,7 +501,7 @@ open class ReaderActivity : LumiActivity() {
                 if (images.none { it.isSuccess }) images.first().getOrThrow()
                 images
             }) { drawables ->
-                val image = spreadView(this, drawables, { document.imageAt(it)?.name ?: document.name },
+                val image = spreadView(this, drawables, ::pageName,
                     first, ::step, { errorPanel(it, retry) }, ::toggleControls, fit = options.imageFit)
                 ReaderPage(image, page)
             }
@@ -512,7 +530,7 @@ open class ReaderActivity : LumiActivity() {
         pageIndex = page.leaf
         pendingFraction = page.fraction
         scroll = page.view as? ScrollView
-        filename.text = document.imageAt(index)?.name ?: document.name
+        filename.text = displayName(index)
         updateControls()
         updateStatus()
         body.showPage(page.view, direction, effect())

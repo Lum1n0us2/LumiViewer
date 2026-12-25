@@ -19,6 +19,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import java.nio.ByteBuffer
@@ -63,7 +64,17 @@ internal class BrowserAdapter(private val context: Context, private val library:
         val cell = (convertView as? Cell)?.takeIf { it.grid == grid } ?: Cell(context, grid)
         val entry = getItem(position)
         cell.title.text = entry.name
-        cell.detail.text = describe(entry)
+        if (grid && !entry.isFolder) {
+            cell.detail.text = ""
+            // Folders sort first. GridView uses the last cell to position the
+            // next row, so only a mixed row needs room for a folder's date.
+            val columns = ((parent as? GridView)?.numColumns ?: 1).coerceAtLeast(1)
+            val first = position - position % columns
+            cell.detail.visibility = if (entries[first].isFolder) View.INVISIBLE else View.GONE
+        } else {
+            cell.detail.text = describe(entry)
+            cell.detail.visibility = View.VISIBLE
+        }
         if (pending[cell]?.entry == entry) return cell
         pending.remove(cell)?.let {
             workers.remove(it)
@@ -94,7 +105,7 @@ internal class BrowserAdapter(private val context: Context, private val library:
         if (entry.isFolder) return date ?: "폴더"
         val type = entry.format?.uppercase() ?: "파일"
         val size = entry.size?.takeIf { it >= 0 }?.let { Formatter.formatShortFileSize(context, it) }
-        return listOfNotNull(type, size, date.takeUnless { grid }).joinToString(" · ")
+        return listOfNotNull(type, size, date).joinToString(" · ")
     }
 
     private inner class Preview(val entry: LibraryEntry, val cell: Cell) : Runnable {

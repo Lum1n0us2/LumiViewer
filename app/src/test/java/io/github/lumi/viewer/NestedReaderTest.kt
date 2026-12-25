@@ -8,7 +8,10 @@ import android.net.Uri
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
@@ -60,7 +63,7 @@ class NestedReaderTest {
         mountTestVolume(tmp.root)
         setAccess(true)
         // Both volumes reuse filenames, and the third and fourth pages share a spread.
-        val a = zip("10.png" to png(2), "2.png" to png(1), "1.png" to png(0))
+        val a = zip("1권/10.png" to png(2), "1권/2.png" to png(1), "1권/1.png" to png(0))
         val b = zip("11.png" to png(6), "10.png" to png(5), "2.png" to png(4), "1.png" to png(3))
         tmp.newFile("C.zip").writeBytes(zip("B.zip" to b, "A.zip" to a))
     }
@@ -85,40 +88,88 @@ class NestedReaderTest {
     private fun open() = Robolectric.buildActivity(ReaderActivity::class.java,
         Intent(app, ReaderActivity::class.java).setData(uri)).setup()
 
-    private fun View.pageWidths(): List<Int> = when (this) {
-        is ZoomView -> listOf((drawable as BitmapDrawable).bitmap.width)
-        is ViewGroup -> (0 until childCount).flatMap { getChildAt(it).pageWidths() }
-        else -> emptyList()
+    private fun View.descendants(): Sequence<View> = sequence {
+        yield(this@descendants)
+        if (this@descendants is ViewGroup)
+            for (i in 0 until childCount) yieldAll(getChildAt(i).descendants())
     }
 
-    private fun ReaderActivity.awaitSpread(left: Int, right: Int) {
-        val content = findViewById<View>(android.R.id.content)
+    private fun ReaderActivity.views() = findViewById<View>(android.R.id.content).descendants()
+    private fun ReaderActivity.images() = views().filterIsInstance<ZoomView>()
+    private fun ReaderActivity.settingsControl() = views().single { it.contentDescription == getString(R.string.settings) }
+
+    private fun ReaderActivity.awaitPages(vararg widths: Int) {
+        fun actual() = images().map { (it.drawable as BitmapDrawable).bitmap.width }.toList()
+        val expected = widths.toList()
         val main = shadowOf(Looper.getMainLooper())
         repeat(400) {
             main.idleFor(20, TimeUnit.MILLISECONDS)
-            if (content.pageWidths() == listOf(left, right)) return
+            if (actual() == expected) return
             Thread.sleep(10)
         }
-        fail("Expected spread widths [$left, $right], found ${content.pageWidths()}")
+        fail("Expected page widths $expected, found ${actual()}")
+    }
+
+    private fun ReaderActivity.assertNames(title: String, vararg pageLabels: String) {
+        fun View.visibleTitle() = descendants().filterIsInstance<TextView>().single { it.isShown }.text.toString()
+        assertEquals(title, views().filterIsInstance<ReaderStatusBar>().single().visibleTitle())
+        assertEquals(title, (settingsControl().parent as View).visibleTitle())
+        assertEquals(pageLabels.toList(), images().map { it.contentDescription.toString() }.toList())
+    }
+
+    @Test fun returningFromSettingsUpdatesTheCurrentPageWithoutReloadingIt() {
+        app.settings.edit().putString(STATUS_BAR, StatusMode.FILE.name).putString(IMAGE_EFFECT, TurnEffect.NONE.name).apply()
+        open().use { controller ->
+            val reader = controller.get()
+            fun select(value: String) {
+                val page = reader.images().single()
+                assertTrue(reader.settingsControl().performClick())
+                controller.pause()
+                val intent = shadowOf(reader).nextStartedActivity
+                Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use {
+                    it.get().selectOption("내부 파일명 표시", value)
+                }
+                controller.resume()
+                assertSame(page, controller.get().images().single())
+            }
+            reader.awaitPages(40)
+            reader.tapReaderCenter()
+            reader.assertNames("C.zip", "C.zip, 1페이지")
+            select("ON")
+            reader.assertNames("1.png", "1.png, 1페이지")
+            reader.tapReader(0.9f)
+            reader.awaitPages(41)
+            reader.assertNames("2.png", "2.png, 2페이지")
+            select("OFF")
+            reader.assertNames("C.zip", "C.zip, 2페이지")
+        }
+        assertEquals(listOf(Recent(uri, "C.zip", "zip", 1, colors.size, 0f)), History(app).list())
     }
 
     @Test @Config(qualifiers = "w800dp-h480dp-land-mdpi")
     fun spreadCrossesTheVolumeBoundaryAndReopensOnTheSameSourcePageInReverse() {
-        app.settings.edit().putBoolean(WIDE, true).putString(IMAGE_EFFECT, TurnEffect.NONE.name).apply()
+        app.settings.edit().putBoolean(WIDE, true).putString(IMAGE_EFFECT, TurnEffect.NONE.name)
+            .putString(STATUS_BAR, StatusMode.FILE.name).putBoolean(SHOW_INNER_NAME, true).apply()
         open().use { controller ->
             val reader = controller.get()
-            reader.awaitSpread(40, 41)
+            reader.awaitPages(40, 41)
+            reader.tapReaderCenter()
+            reader.assertNames("1.png · 2.png", "1.png, 1페이지", "2.png, 2페이지")
             reader.tapReader(0.9f)
-            reader.awaitSpread(42, 43) // A/10.png and B/1.png
+            reader.awaitPages(42, 43)
+            reader.assertNames("10.png · 1.png", "10.png, 3페이지", "1.png, 4페이지")
         }
         val saved = Recent(uri, "C.zip", "zip", 2, colors.size, 0f)
         assertEquals(listOf(saved), History(app).list())
         app.settings.edit().putString(IMAGE_ORDER, ImageOrder.DESCENDING.name).apply()
         open().use { controller ->
             val reader = controller.get()
-            reader.awaitSpread(42, 41) // Source page 2 now occupies display position 4.
+            reader.awaitPages(42, 41) // Source page 2 now occupies display position 4.
+            reader.tapReaderCenter()
+            reader.assertNames("10.png · 2.png", "10.png, 5페이지", "2.png, 6페이지")
             reader.tapReader(0.1f)
-            reader.awaitSpread(44, 43)
+            reader.awaitPages(44, 43)
+            reader.assertNames("2.png · 1.png", "2.png, 3페이지", "1.png, 4페이지")
         }
         assertEquals(listOf(saved.copy(index = 4)), History(app).list())
     }
