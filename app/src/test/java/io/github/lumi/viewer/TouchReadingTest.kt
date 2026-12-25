@@ -80,6 +80,8 @@ class TouchReadingTest {
         val label = views().filterIsInstance<TextView>().single { it.text.toString() == value }
         assertEquals("Page counter $value", visible, label.isShown)
         assertEquals("Seek bar at $value", visible, seek().isShown)
+        val status = views().filterIsInstance<ReaderStatusBar>().single()
+        assertEquals(value.replace(" ", ""), status.nodes().filterIsInstance<TextView>().last().text.toString())
     }
 
     private fun ReaderActivity.textPages() = views().filterIsInstance<TextPageFrame>()
@@ -255,6 +257,7 @@ class TouchReadingTest {
                     assertEquals(0, reader.seek().progress)
                 }
                 if (release != Release.TURN) {
+                    reader.assertNumber("1–2 / $count", visible = false)
                     surface.render(preview)
                     assertTrue("The preview must disappear on cancellation", rest.sameAs(preview))
                 }

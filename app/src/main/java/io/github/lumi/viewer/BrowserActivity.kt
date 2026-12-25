@@ -246,7 +246,7 @@ open class BrowserActivity : LumiActivity() {
                             path.add(volumes[index])
                             reload()
                         }
-                    }.show()
+                    }.create().showAppDialog()
             }
         }
     }
@@ -428,7 +428,7 @@ open class BrowserActivity : LumiActivity() {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.disconnect) { _, _ ->
                 load({ library.disconnect(entry.uri) }) { reload() }
-            }.show()
+            }.create().showAppDialog()
     }
 
     private fun cancelLoad() {

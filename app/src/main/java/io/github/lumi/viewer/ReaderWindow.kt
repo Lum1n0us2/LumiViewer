@@ -9,9 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.Window
 import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.widget.FrameLayout
 
 // Keep the page size independent of the controls. A tap must not repaginate text
@@ -60,21 +58,4 @@ internal fun Activity.setReaderScreen(body: View, header: View, footer: View, fu
     }
     setContentView(root)
     return root
-}
-
-@Suppress("DEPRECATION")
-internal fun Window.showReaderBars(visible: Boolean) {
-    if (Build.VERSION.SDK_INT >= 30) {
-        val controller = insetsController ?: return
-        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (visible) controller.show(WindowInsets.Type.systemBars())
-        else controller.hide(WindowInsets.Type.systemBars())
-    } else {
-        val layout = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        val hidden = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-        val flags = decorView.systemUiVisibility or layout
-        decorView.systemUiVisibility = if (visible) flags and hidden.inv() else flags or hidden
-    }
 }

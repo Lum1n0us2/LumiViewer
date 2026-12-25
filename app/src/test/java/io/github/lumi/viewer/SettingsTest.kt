@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -50,7 +51,15 @@ class SettingsTest {
                 assertEquals("${BuildConfig.VERSION_NAME} (v${BuildConfig.VERSION_CODE})", settingValue("버전 정보"))
                 val scroll = views().filterIsInstance<ScrollView>().single()
                 val entries = scroll.all().filter { it.isClickable }.toList()
-                assertEquals(15, entries.size)
+                assertEquals(13, entries.size)
+                val texts = scroll.all().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+                assertFalse("페이지 전환 효과" in texts)
+                fun assertSection(title: String, section: String) {
+                    assertEquals(1, texts.count { it == title })
+                    assertEquals(section, texts.takeWhile { it != title }.last { it in titles })
+                }
+                for (title in listOf("앱 화면", "상태바", "가로 화면")) assertSection(title, "공통")
+                assertSection("애니메이션", "뷰어 공통")
                 for (row in entries) {
                     assertTrue(row.height >= dp(48))
                     val labels = row.all().filterIsInstance<TextView>().toList()
@@ -74,7 +83,7 @@ class SettingsTest {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             with(controller.get()) {
                 assertTrue(viewerOptions().fullscreen)
-                selectOption("뷰어 화면", "시스템 상태바 표시")
+                selectOption("앱 화면", "시스템 상태바 표시")
                 val dialog = openSetting("화면 밝기")
                 val slider = dialog.control<SeekBar>()
                 assertFalse(slider.isEnabled)
@@ -93,7 +102,7 @@ class SettingsTest {
             with(controller.get()) {
                 assertEquals(0.34f, window.attributes.screenBrightness, 0.001f)
                 assertFalse(viewerOptions().fullscreen)
-                assertEquals("시스템 상태바 표시", settingValue("뷰어 화면"))
+                assertEquals("시스템 상태바 표시", settingValue("앱 화면"))
                 openSetting("화면 밝기").apply {
                     control<CheckBox>().performClick()
                     press()
@@ -130,7 +139,7 @@ class SettingsTest {
                     control<Switch>().performClick()
                     press(AlertDialog.BUTTON_NEGATIVE)
                 }
-                val display = openSetting("뷰어 화면")
+                val display = openSetting("앱 화면")
                 assertEquals(1, display.listView.checkedItemPosition)
                 assertFalse(display.getButton(AlertDialog.BUTTON_NEUTRAL).isShown)
                 assertFalse(display.views().filterIsInstance<TextView>().any { it.text.toString() == "도움말" })
@@ -140,7 +149,68 @@ class SettingsTest {
         }
     }
 
-    @Test fun commonEffectsUpdateBothViewersAndAllowOverrides() {
+    @Test fun readerStatusOptionsPersistIndependentlyOfTheSystemBars() {
+        Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
+            fun checkSelection(expected: String, mode: StatusMode) {
+                val screen = controller.get()
+                assertEquals(expected, screen.settingValue("상태바"))
+                assertEquals(mode, screen.viewerOptions().statusMode)
+                screen.openSetting("상태바").apply {
+                    val choices = (0 until listView.count).map { listView.getItemAtPosition(it).toString() }
+                    assertEquals(11, choices.size)
+                    assertEquals(setOf("표시하지 않음", "현재 시각", "파일명", "페이지", "진행률",
+                        "현재 시각 + 페이지", "현재 시각 + 진행률", "파일명 + 페이지", "파일명 + 진행률",
+                        "파일명 + 페이지 + 진행률", "현재 시각 + 파일명 + 페이지"), choices.toSet())
+                    assertEquals(expected, choices[listView.checkedItemPosition])
+                    dismiss()
+                }
+            }
+            checkSelection("현재 시각 + 파일명 + 페이지", StatusMode.CLOCK_FILE_PAGE)
+            controller.get().selectOption("상태바", "파일명 + 페이지 + 진행률")
+            controller.recreate()
+            checkSelection("파일명 + 페이지 + 진행률", StatusMode.FILE_PAGE_PROGRESS)
+            controller.get().selectOption("앱 화면", "시스템 상태바 표시")
+            controller.get().selectOption("상태바", "표시하지 않음")
+            controller.recreate()
+            checkSelection("표시하지 않음", StatusMode.HIDDEN)
+            assertEquals("시스템 상태바 표시", controller.get().settingValue("앱 화면"))
+        }
+    }
+
+    @Test fun oldViewerDifferencesArePreservedUntilEachSharedChoiceIsMade() {
+        val app = RuntimeEnvironment.getApplication()
+        app.settings.edit().putBoolean(TEXT_WIDE, false).putBoolean(WIDE, true)
+            .putString(TEXT_EFFECT, TurnEffect.FADE.name).putString(IMAGE_EFFECT, TurnEffect.NONE.name).apply()
+        Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
+            with(controller.get()) {
+                for (title in listOf("가로 화면", "애니메이션")) {
+                    assertEquals("뷰어별 설정", settingValue(title))
+                    openSetting(title).apply {
+                        assertEquals(-1, listView.checkedItemPosition)
+                        dismiss()
+                    }
+                }
+                assertEquals(TurnEffect.FADE, viewerOptions().textEffect)
+                assertEquals(TurnEffect.NONE, viewerOptions().imageEffect)
+                selectOption("애니메이션", "슬라이드")
+                assertEquals("뷰어별 설정", settingValue("가로 화면"))
+                assertFalse(viewerOptions().textWide)
+                assertTrue(viewerOptions().wide)
+                selectOption("가로 화면", "한 쪽씩 보기")
+            }
+            controller.recreate()
+            with(controller.get()) {
+                assertEquals("한 쪽씩 보기", settingValue("가로 화면"))
+                assertFalse(viewerOptions().textWide)
+                assertFalse(viewerOptions().wide)
+                assertEquals("슬라이드", settingValue("애니메이션"))
+                assertEquals(TurnEffect.SLIDE, viewerOptions().textEffect)
+                assertEquals(TurnEffect.SLIDE, viewerOptions().imageEffect)
+            }
+        }
+    }
+
+    @Test fun commonEffectsUpdateBothViewersAndKeepTheImageOptions() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             with(controller.get()) {
                 assertEquals("탭 + 드래그", settingValue("페이지 이동"))
@@ -150,23 +220,15 @@ class SettingsTest {
                 assertTrue(views().filterIsInstance<TextView>().any { it.text == getString(R.string.volume_description) })
                 assertEquals(TurnEffect.PAPER, viewerOptions().textEffect)
                 assertEquals(TurnEffect.PAPER, viewerOptions().imageEffect)
-                assertEquals("종이 넘김", settingValue("페이지 전환 효과", 0))
-                assertEquals("종이 넘김", settingValue("페이지 전환 효과", 1))
-                selectOption("페이지 전환 효과", "페이드", 0)
+                assertEquals("종이 넘김", settingValue("애니메이션"))
                 selectOption("화면 맞춤", "길이에 맞춤")
                 selectOption("뷰어 내 정렬 방법", "무작위")
-                assertEquals("뷰어별 설정", settingValue("애니메이션"))
-                openSetting("애니메이션").apply {
-                    assertEquals(-1, listView.checkedItemPosition)
-                    dismiss()
-                }
-                selectOption("애니메이션", "슬라이드")
             }
             controller.recreate()
             with(controller.get()) {
                 assertEquals("음량 버튼", settingValue("페이지 이동"))
-                assertEquals(TurnEffect.SLIDE, viewerOptions().textEffect)
-                assertEquals(TurnEffect.SLIDE, viewerOptions().imageEffect)
+                assertEquals(TurnEffect.PAPER, viewerOptions().textEffect)
+                assertEquals(TurnEffect.PAPER, viewerOptions().imageEffect)
                 assertEquals(ImageFit.HEIGHT, viewerOptions().imageFit)
                 assertEquals(ImageOrder.RANDOM, viewerOptions().imageOrder)
             }

@@ -43,7 +43,7 @@ internal class SettingsDialogs(
             .setCustomTitle(heading)
     }
 
-    private fun AlertDialog.Builder.open() = show().also { it.window?.limitSettingsWidth() }
+    private fun AlertDialog.Builder.open() = create().showAppDialog().also { it.window?.limitSettingsWidth() }
 
     fun choose(title: Int, options: List<String>, selected: Int, save: (Int) -> Unit) = with(owner) {
         val dialog = builder(title)

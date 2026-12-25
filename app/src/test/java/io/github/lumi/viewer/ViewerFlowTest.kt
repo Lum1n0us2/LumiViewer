@@ -56,6 +56,9 @@ class ViewerFlowTest {
     private fun Activity.label(name: String) = views().filterIsInstance<TextView>().first { it.text.toString() == name }
     private fun Activity.images() = views().filterIsInstance<ZoomView>().count()
     private fun Activity.seekBar() = views().filterIsInstance<SeekBar>().single()
+    private fun ReaderActivity.readerStatus() = views().filterIsInstance<ReaderStatusBar>().single()
+    private fun ReaderActivity.statusLabels() = readerStatus().descendants().filterIsInstance<TextView>()
+        .filter { it.isShown }.map { it.text.toString() }.toList()
     private fun open(file: String, folder: String? = null) =
         Robolectric.buildActivity(ReaderActivity::class.java, Intent(app, ReaderActivity::class.java).apply {
             data = Uri.parse("lumi://primary/$file")
@@ -75,9 +78,58 @@ class ViewerFlowTest {
         val content = findViewById<View>(android.R.id.content)
         val surface = views().filterIsInstance<PaperSurface>().single()
         assertEquals(content.width, surface.width)
-        assertEquals(content.height, surface.height)
+        val status = readerStatus()
+        assertTrue(status.height > 0)
+        assertEquals(content.width, status.width)
+        assertEquals(content.height, status.height + surface.height)
+        fun View.windowY() = IntArray(2).also { getLocationInWindow(it) }[1]
+        assertEquals(content.windowY(), status.windowY())
+        assertEquals(status.windowY() + status.height, surface.windowY())
         assertEquals(controls, views().single { it.contentDescription == getString(R.string.settings) }.isShown)
         assertEquals(navigation, seekBar().isShown)
+    }
+
+    @Test fun readerStatusTracksTheImageAndPageAndCanReleaseItsSpace() {
+        val folder = tmp.newFolder("Status")
+        val image = Bitmap.createBitmap(60, 80, Bitmap.Config.ARGB_8888)
+        for (n in 1..2) {
+            folder.resolve("$n.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        open("Status/1.png", "Status").use { c ->
+            fun ready() = c.get().views().any { it is ZoomView && it.isLaidOut }
+            await { ready() }
+            c.get().assertReaderLayout(false, false)
+            val initial = c.get().statusLabels()
+            assertTrue("1.png" in initial)
+            assertTrue("1/2" in initial)
+            assertEquals(3, initial.size)
+            fun changeStatus(choice: String) {
+                c.get().button("설정").performClick()
+                c.pause()
+                val intent = shadowOf(c.get()).nextStartedActivity
+                Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use {
+                    it.get().selectOption("상태바", choice)
+                }
+                c.resume()
+            }
+            c.get().tapReaderCenter()
+            changeStatus("파일명 + 페이지 + 진행률")
+            await { ready() && c.get().statusLabels().any { it.endsWith("50%") } }
+            c.get().tapReaderCenter()
+            c.get().assertReaderLayout(false, false)
+            assertEquals(listOf("1.png", "1/2  50%"), c.get().statusLabels())
+            c.get().tapReader(0.9f)
+            await { history?.name == "2.png" && ready() }
+            assertEquals(listOf("2.png", "2/2  100%"), c.get().statusLabels())
+            c.get().tapReaderCenter()
+            changeStatus("표시하지 않음")
+            await { ready() && c.get().views().none { it is ReaderStatusBar } }
+            assertEquals(1, c.get().seekBar().progress)
+            val surface = c.get().views().filterIsInstance<PaperSurface>().single()
+            val content = c.get().findViewById<View>(android.R.id.content)
+            assertEquals(content.width, surface.width)
+            assertEquals(content.height, surface.height)
+        }
     }
 
     @Test fun volumeKeysTurnOncePerPressInPagedAndScrollingText() {
@@ -89,6 +141,8 @@ class ViewerFlowTest {
             await { reader.views().any { it is TextPageFrame && it.isLaidOut } }
             reader.tapReader(0.9f)
             assertEquals(0, reader.seekBar().progress)
+            val pageCount = reader.seekBar().max + 1
+            assertTrue("1/$pageCount" in reader.statusLabels())
             fun key(code: Int, action: Int = KeyEvent.ACTION_DOWN, repeats: Int = 0) {
                 assertTrue(reader.dispatchKeyEvent(KeyEvent(0, 0, action, code, repeats)))
             }
@@ -96,8 +150,10 @@ class ViewerFlowTest {
             key(KeyEvent.KEYCODE_VOLUME_DOWN, repeats = 1)
             key(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_UP)
             assertEquals(1, reader.seekBar().progress)
+            assertTrue("2/$pageCount" in reader.statusLabels())
             key(KeyEvent.KEYCODE_VOLUME_UP)
             assertEquals(0, reader.seekBar().progress)
+            assertTrue("1/$pageCount" in reader.statusLabels())
         }
         app.settings.edit().putBoolean(PAGED, false).apply()
         open("volume.txt").use { controller ->
@@ -123,17 +179,18 @@ class ViewerFlowTest {
         val record = Recent(Uri.parse("lumi://primary/Random/3.png"), "3.png", "png", 0, 1, 0f)
         History(app).remember(record)
         open("Random/3.png", "Random").use { c ->
+            fun toolbarName() = (c.get().button("설정").parent as View).descendants().filterIsInstance<TextView>()
+                .single { it.isShown && it.text.endsWith(".png") }.text.toString()
             await { c.get().images() == 1 }
             c.get().tapReaderCenter()
-            assertTrue(c.get().label("3.png").isShown)
+            assertEquals("3.png", toolbarName())
             c.get().button("다음 페이지").performClick()
             await { c.get().images() == 1 && c.get().seekBar().progress == 1 }
-            val fileName = c.get().views().filterIsInstance<TextView>()
-                .single { it.text.endsWith(".png") }.text.toString()
+            val fileName = toolbarName()
             assertNotEquals(record.name, fileName)
             c.recreate()
             await { c.get().images() == 1 && c.get().seekBar().progress == 1 }
-            assertTrue(c.get().label(fileName).isShown)
+            assertEquals(fileName, toolbarName())
             assertEquals(listOf(record), History(app).list())
         }
         assertEquals(listOf(record), History(app).list())
@@ -190,12 +247,16 @@ class ViewerFlowTest {
             assertEquals(0, view.scrollY)
             val bottom = view.getChildAt(0).height - view.height
             view.scrollTo(0, bottom)
+            val lastPage = reader.statusLabels().last()
+            assertTrue(lastPage.startsWith("1/2장 "))
             tap(0.9f)
             await { history?.index == 1 && current()?.isLaidOut == true }
             assertEquals(0, current()?.scrollY)
+            assertTrue("2/2장 1/1쪽" in reader.statusLabels())
             tap(0.1f)
             await { history?.index == 0 && current()?.isLaidOut == true }
             assertEquals(bottom, current()?.scrollY)
+            assertEquals(lastPage, reader.statusLabels().last())
             reader.assertReaderLayout(false, false)
         }
     }
@@ -263,7 +324,7 @@ class ViewerFlowTest {
         }
     }
 
-    @Test fun homeOpensSettingsAndEachViewerKeepsItsPreferences() {
+    @Test fun homeOpensSettingsAndBothViewersKeepTheSharedPreferences() {
         val intent = Robolectric.buildActivity(MainActivity::class.java).setup().use {
             it.get().button("설정").performClick()
             shadowOf(it.get()).nextStartedActivity
@@ -281,33 +342,31 @@ class ViewerFlowTest {
             assertTrue(font.getButton(AlertDialog.BUTTON_POSITIVE).performClick())
             shadowOf(Looper.getMainLooper()).idle()
             assertFalse(font.isShowing)
-            screen.selectOption("페이지 전환 효과", "페이드", 1)
-            assertEquals("슬라이드", screen.settingValue("페이지 전환 효과"))
+            assertEquals("슬라이드", screen.settingValue("애니메이션"))
+            screen.selectOption("애니메이션", "페이드")
             screen.selectOption("가로 화면", "한 쪽씩 보기")
-            screen.selectOption("페이지 전환 효과", "없음")
             controller.recreate()
             val restored = controller.get()
-            assertEquals("없음", restored.settingValue("페이지 전환 효과"))
-            assertEquals("페이드", restored.settingValue("페이지 전환 효과", 1))
+            assertEquals("페이드", restored.settingValue("애니메이션"))
             assertEquals("한 쪽씩 보기", restored.settingValue("가로 화면"))
             assertEquals("페이지 넘김", restored.settingValue("읽기 방식"))
             assertEquals("20 sp", restored.settingValue("글자 크기"))
-            assertEquals(ViewerOptions(20, true, false, TurnEffect.FADE, TurnEffect.NONE), app.viewerOptions())
+            assertEquals(ViewerOptions(20, true, false, TurnEffect.FADE, TurnEffect.FADE, textWide = false),
+                app.viewerOptions())
         }
     }
 
-    @Test fun paperTurnsInPagedTextKeepTheImageDefaultAndRestoreTheFirstPage() {
+    @Test fun sharedPaperTurnsApplyToPagedTextAndRestoreTheFirstPage() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             val screen = controller.get()
-            assertEquals("슬라이드", screen.settingValue("페이지 전환 효과", 1))
+            assertEquals("슬라이드", screen.settingValue("애니메이션"))
             screen.selectOption("읽기 방식", "페이지 넘김")
-            screen.selectOption("페이지 전환 효과", "종이 넘김", 1)
-            assertEquals("슬라이드", screen.settingValue("페이지 전환 효과"))
+            screen.selectOption("애니메이션", "종이 넘김")
             controller.recreate()
-            assertEquals("종이 넘김", controller.get().settingValue("페이지 전환 효과", 1))
+            assertEquals("종이 넘김", controller.get().settingValue("애니메이션"))
         }
         assertEquals(TurnEffect.PAPER, app.viewerOptions().textEffect)
-        assertEquals(TurnEffect.SLIDE, app.viewerOptions().imageEffect)
+        assertEquals(TurnEffect.PAPER, app.viewerOptions().imageEffect)
         tmp.newFile("story.txt").writeText((1..100).joinToString("\n") { "기록 $it" })
         open("story.txt").use { c ->
             fun visibleText() = c.get().views().filterIsInstance<TextPageFrame>()
@@ -326,7 +385,7 @@ class ViewerFlowTest {
         }
     }
 
-    @Test fun choosingPaperFromTheImageReaderPreservesTheSavedTextEffect() {
+    @Test fun choosingPaperFromTheImageReaderReplacesLegacyEffectsForBothViewers() {
         app.settings.edit().putString("textEffect", "FADE").putString("imageEffect", "NONE").apply()
         ZipOutputStream(tmp.newFile("pages.zip").outputStream()).use { zip ->
             for (width in listOf(40, 60)) {
@@ -352,14 +411,13 @@ class ViewerFlowTest {
             Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use { controller ->
                 val screen = controller.get()
                 screen.assertSettingVisible("그림 뷰어")
-                assertEquals("없음", screen.settingValue("페이지 전환 효과"))
-                screen.selectOption("페이지 전환 효과", "종이 넘김")
+                assertEquals("뷰어별 설정", screen.settingValue("애니메이션"))
+                screen.selectOption("애니메이션", "종이 넘김")
                 controller.recreate()
-                assertEquals("종이 넘김", controller.get().settingValue("페이지 전환 효과"))
-                assertEquals("페이드", controller.get().settingValue("페이지 전환 효과", 1))
+                assertEquals("종이 넘김", controller.get().settingValue("애니메이션"))
             }
             c.resume()
-            assertEquals(TurnEffect.FADE, app.viewerOptions().textEffect)
+            assertEquals(TurnEffect.PAPER, app.viewerOptions().textEffect)
             assertEquals(TurnEffect.PAPER, app.viewerOptions().imageEffect)
             await { visibleWidth() == 40 && c.get().button("다음 페이지").isEnabled }
             c.get().button("다음 페이지").performClick()
@@ -382,7 +440,7 @@ class ViewerFlowTest {
             Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use {
                 it.get().assertSettingVisible("텍스트 뷰어")
                 it.get().selectOption("읽기 방식", "페이지 넘김")
-                it.get().selectOption("페이지 전환 효과", "없음", 1)
+                it.get().selectOption("애니메이션", "없음")
             }
             c.resume()
             await { c.get().views().any { it is TextPageFrame } }
@@ -424,6 +482,7 @@ class ViewerFlowTest {
         folder.resolve("9.txt").writeText("skip")
         open("Books/2.png", "Books").use { c ->
             await { c.get().images() == 2 }
+            assertTrue("1–2/3" in c.get().statusLabels())
             c.get().tapReaderCenter()
             assertEquals(1, c.get().seekBar().progress)
             await { c.get().label("1–2 / 3").width > 0 }

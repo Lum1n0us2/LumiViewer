@@ -32,6 +32,7 @@ class ExternalReaderActivity : ReaderActivity() {
 }
 
 open class ReaderActivity : LumiActivity() {
+    internal override val readerWindow get() = true
     protected open val documentUri get() = intent.data
     protected open val imageFolder by lazy { intent.getStringExtra(IMAGE_FOLDER)?.let(Uri::parse) }
     private val worker = Executors.newSingleThreadExecutor()
@@ -43,6 +44,7 @@ open class ReaderActivity : LumiActivity() {
     private lateinit var header: LinearLayout
     private lateinit var footer: LinearLayout
     private lateinit var body: PaperSurface
+    private var status: ReaderStatusBar? = null
     private lateinit var filename: TextView
     private lateinit var smaller: View
     private lateinit var larger: View
@@ -124,7 +126,17 @@ open class ReaderActivity : LumiActivity() {
         footer.expand(slider)
         footer.addView(position)
         footer.addView(next)
-        setReaderScreen(body, header, footer, options.fullscreen)
+        // The strip owns its row outside the moving pages. The temporary
+        // controls cover it without changing the measured reading area.
+        val readingArea = if (options.statusMode == StatusMode.HIDDEN) body else {
+            val bar = ReaderStatusBar(this, options.statusMode)
+            status = bar
+            column().apply {
+                addView(bar, MATCH_PARENT, bar.rowHeight)
+                expand(body)
+            }
+        }
+        setReaderScreen(readingArea, header, footer, options.fullscreen)
         setControls(controlsVisible)
         val shuffledIndex = if (resumingShuffle) savedInstanceState?.getInt("shuffleIndex") else null
         whenUnlocked { openDocument(configure, shuffledIndex) }
@@ -170,15 +182,11 @@ open class ReaderActivity : LumiActivity() {
         controlsVisible = visible
         header.visibility = if (visible) VISIBLE else GONE
         footer.visibility = if (visible && opened && (document.count > 1 || paged)) VISIBLE else GONE
-        window.showReaderBars(visible || !options.fullscreen)
+        status?.importantForAccessibility = if (visible) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }
 
     private fun toggleControls() = setControls(!controlsVisible)
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::body.isInitialized) window.showReaderBars(controlsVisible || !options.fullscreen)
-    }
 
     override fun onResume() {
         super.onResume()
@@ -190,7 +198,9 @@ open class ReaderActivity : LumiActivity() {
         else updated.wide != options.wide || updated.imageOrder != options.imageOrder ||
             updated.imageFit != options.imageFit ||
             (updated.imageEffect == TurnEffect.PAPER && options.imageEffect != TurnEffect.PAPER)
-        if (updated.fullscreen != options.fullscreen || (opened && reflow)) recreate() else {
+        if (updated.fullscreen != options.fullscreen || updated.statusMode != options.statusMode || (opened && reflow)) {
+            recreate()
+        } else {
             options = updated
             if (showing) setGestureMode()
         }
@@ -395,7 +405,8 @@ open class ReaderActivity : LumiActivity() {
                     override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
                                                  oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
                         v.removeOnLayoutChangeListener(this)
-                        content.scrollTo(0, (scrollRange(content) * fraction).toInt())
+                        content.scrollTo(0, (scrollRange(content) * fraction).roundToInt())
+                        updateScrollStatus(content)
                     }
                 })
                 ReaderPage(content, page, fraction = fraction)
@@ -449,6 +460,7 @@ open class ReaderActivity : LumiActivity() {
         scroll = page.view as? ScrollView
         filename.text = document.imageAt(index)?.name ?: document.name
         updateControls()
+        updateStatus()
         body.showPage(page.view, direction, effect())
         setGestureMode()
         showing = true
@@ -462,6 +474,28 @@ open class ReaderActivity : LumiActivity() {
             }
         }
         remember(page.fraction)
+    }
+
+    private fun updateStatus() {
+        val bar = status ?: return
+        bar.showFile(filename.text)
+        if (!options.statusMode.pages && !options.statusMode.progress) return
+        val content = scroll
+        when {
+            content != null -> {
+                content.setOnScrollChangeListener { _, _, _, _, _ -> updateScrollStatus(content) }
+                updateScrollStatus(content)
+            }
+            paged -> bar.showPosition(
+                StatusPosition.pages(pageIndex, textColumns, pages.size, index, document.count), index, document.count)
+            else -> bar.showPosition(StatusPosition.pages(index, spread, document.count))
+        }
+    }
+
+    private fun updateScrollStatus(view: ScrollView) {
+        if (view !== scroll || view.height == 0 || (!options.statusMode.pages && !options.statusMode.progress)) return
+        status?.showPosition(StatusPosition.scroll(view.scrollY, scrollRange(view), view.height, index, document.count),
+            index, document.count)
     }
 
     private fun scrollRange(view: ScrollView) = (view.getChildAt(0).height - view.height).coerceAtLeast(0)
@@ -510,6 +544,7 @@ open class ReaderActivity : LumiActivity() {
     }
 
     private fun showError(error: Throwable, retry: () -> Unit) {
+        status?.showFile(filename.text)
         setControls(true)
         body.onCenterTap = null
         body.onScrollPageTap = null

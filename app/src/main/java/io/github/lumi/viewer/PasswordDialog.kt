@@ -2,7 +2,6 @@ package io.github.lumi.viewer
 
 import android.app.Activity
 import android.app.Dialog
-import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.text.TextUtils
@@ -10,7 +9,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -90,16 +88,8 @@ internal class PasswordDialog(
         page.addView(form, FrameLayout.LayoutParams(width, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
         window?.apply {
             addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            if (unlock && Build.VERSION.SDK_INT >= 30) {
-                setDecorFitsSystemWindows(false)
-                page.setOnApplyWindowInsetsListener { view, insets ->
-                    val safe = insets.getInsets(WindowInsets.Type.systemBars() or
-                        WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                    view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-                    insets
-                }
-            }
+            if (unlock) prepareAppScreen(page)
+            else setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         setContentView(page)
         if (unlock) window?.setLayout(MATCH_PARENT, MATCH_PARENT) else window?.limitSettingsWidth()

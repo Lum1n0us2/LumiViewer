@@ -10,6 +10,27 @@ internal const val TEXT_WIDE = "textWide"
 internal const val PAGE_INPUT = "pageInput"
 internal const val IMAGE_FIT = "imageFit"
 internal const val IMAGE_ORDER = "imageOrder"
+internal const val STATUS_BAR = "statusBar"
+
+internal enum class StatusMode(
+    val label: Int,
+    val clock: Boolean = false,
+    val filename: Boolean = false,
+    val pages: Boolean = false,
+    val progress: Boolean = false
+) {
+    HIDDEN(R.string.status_hidden),
+    CLOCK(R.string.status_clock, clock = true),
+    FILE(R.string.status_file, filename = true),
+    PAGE(R.string.status_page, pages = true),
+    PROGRESS(R.string.status_progress, progress = true),
+    CLOCK_PAGE(R.string.status_clock_page, clock = true, pages = true),
+    CLOCK_PROGRESS(R.string.status_clock_progress, clock = true, progress = true),
+    FILE_PAGE(R.string.status_file_page, filename = true, pages = true),
+    FILE_PROGRESS(R.string.status_file_progress, filename = true, progress = true),
+    FILE_PAGE_PROGRESS(R.string.status_file_page_progress, filename = true, pages = true, progress = true),
+    CLOCK_FILE_PAGE(R.string.status_clock_file_page, clock = true, filename = true, pages = true)
+}
 
 internal data class ViewerOptions(
     val font: Int,
@@ -21,7 +42,8 @@ internal data class ViewerOptions(
     val pageInput: PageInput = PageInput.BOTH,
     val imageFit: ImageFit = ImageFit.AUTO,
     val imageOrder: ImageOrder = ImageOrder.ASCENDING,
-    val fullscreen: Boolean = true
+    val fullscreen: Boolean = true,
+    val statusMode: StatusMode = StatusMode.CLOCK_FILE_PAGE
 )
 
 internal fun Context.viewerOptions() = with(settings) {
@@ -35,6 +57,7 @@ internal fun Context.viewerOptions() = with(settings) {
         choice(PAGE_INPUT, PageInput.BOTH),
         choice(IMAGE_FIT, ImageFit.AUTO),
         choice(IMAGE_ORDER, ImageOrder.ASCENDING),
-        getBoolean(FULLSCREEN, true)
+        getBoolean(FULLSCREEN, true),
+        choice(STATUS_BAR, StatusMode.CLOCK_FILE_PAGE)
     )
 }

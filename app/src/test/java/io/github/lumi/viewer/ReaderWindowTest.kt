@@ -40,11 +40,11 @@ class ReaderWindowTest {
             val header = View(screen)
             val footer = View(screen)
             val root = screen.setReaderScreen(View(screen), header, footer)
-            screen.window.showReaderBars(false)
+            screen.window.setAppFullscreen(true, reader = true)
             assertEquals(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE,
                 screen.window.insetsController?.systemBarsBehavior)
             for (visible in listOf(false, true)) {
-                screen.window.showReaderBars(visible)
+                screen.window.setAppFullscreen(!visible, reader = true)
                 val bars = WindowInsets.Type.systemBars()
                 val size = Insets.of(0, 30, 12, 45)
                 root.dispatchApplyWindowInsets(WindowInsets.Builder()
@@ -80,9 +80,9 @@ class ReaderWindowTest {
             val hidden = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             decor.systemUiVisibility = light
-            window.showReaderBars(false)
+            window.setAppFullscreen(true, reader = true)
             assertEquals(stable or hidden, decor.systemUiVisibility)
-            window.showReaderBars(true)
+            window.setAppFullscreen(false, reader = true)
             assertEquals(stable, decor.systemUiVisibility)
         }
     }

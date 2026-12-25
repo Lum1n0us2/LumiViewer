@@ -72,7 +72,7 @@ class SettingsActivity : LumiActivity() {
         super.onStop()
     }
 
-    // One change can affect several summaries, e.g. the shared and individual effects.
+    // Locking the app also changes the privacy summary.
     private fun refresh() = summaries.forEach { it() }
 
     private fun LinearLayout.general() {
@@ -85,6 +85,15 @@ class SettingsActivity : LumiActivity() {
             else getString(R.string.brightness_percent, settings.getInt(BRIGHTNESS, 50))
         }, dialogs::brightness)
         toggle(R.string.reader_display, R.string.display_description, FULLSCREEN, true, R.string.show_status_bar, R.string.fullscreen)
+        enumChoice(R.string.status_bar, R.string.status_description, STATUS_BAR, StatusMode.entries,
+            StatusMode.CLOCK_FILE_PAGE, StatusMode.entries.map { it.label })
+        // Preserve differing pre-0.3.2 preferences until the first shared selection.
+        choice(R.string.wide_mode, R.string.wide_description, listOf(R.string.one_page, R.string.two_pages), {
+            val wide = settings.getBoolean(WIDE, true)
+            if (wide != settings.getBoolean(TEXT_WIDE, true)) -1 else if (wide) 1 else 0
+        }) {
+            settings.edit().putBoolean(WIDE, it == 1).putBoolean(TEXT_WIDE, it == 1).apply()
+        }
         field(R.string.lock_password, R.string.password_description, { status(hasAppPassword()) }) {
             editAppPassword {
                 applyDisplayPreferences()
@@ -97,7 +106,14 @@ class SettingsActivity : LumiActivity() {
         heading(R.string.reader_preferences)
         enumChoice(R.string.page_input, R.string.input_description, PAGE_INPUT, PageInput.entries, PageInput.BOTH,
             listOf(R.string.tap, R.string.drag, R.string.tap_drag, R.string.volume))
-        effects(TEXT_EFFECT, IMAGE_EFFECT)
+        choice(R.string.animation, R.string.animation_description,
+            listOf(R.string.none, R.string.slide, R.string.fade, R.string.paper_turn), {
+                val effect = settings.choice(TEXT_EFFECT, TurnEffect.SLIDE)
+                if (effect == settings.choice(IMAGE_EFFECT, TurnEffect.SLIDE)) effect.ordinal else -1
+            }) {
+            val effect = TurnEffect.entries[it].name
+            settings.edit().putString(TEXT_EFFECT, effect).putString(IMAGE_EFFECT, effect).apply()
+        }
         field(R.string.hide_recents, R.string.privacy_description, {
             status(hasAppPassword() || settings.getBoolean(HIDE_RECENTS, false))
         }, dialogs::privacy)
@@ -109,16 +125,12 @@ class SettingsActivity : LumiActivity() {
             listOf(R.string.fit_auto, R.string.fit_width, R.string.fit_height, R.string.fit_screen, R.string.fit_fill))
         enumChoice(R.string.image_order, R.string.order_description, IMAGE_ORDER, ImageOrder.entries, ImageOrder.ASCENDING,
             listOf(R.string.order_random, R.string.order_ascending, R.string.order_descending))
-        toggle(R.string.wide_mode, R.string.image_wide_description, WIDE, true, R.string.one_page, R.string.two_pages)
-        effects(IMAGE_EFFECT)
     }
 
     private fun LinearLayout.text() {
         heading(R.string.text_viewer)
         toggle(R.string.text_mode, R.string.mode_description, PAGED, false, R.string.scroll_mode, R.string.page_mode)
         field(R.string.font_size, R.string.font_description, { getString(R.string.font_value, viewerOptions().font) }, dialogs::font)
-        effects(TEXT_EFFECT)
-        toggle(R.string.wide_mode, R.string.text_wide_description, TEXT_WIDE, true, R.string.one_page, R.string.two_pages)
     }
 
     private fun status(enabled: Boolean) = getString(if (enabled) R.string.enabled else R.string.disabled)
@@ -138,7 +150,7 @@ class SettingsActivity : LumiActivity() {
 
     private fun LinearLayout.field(title: Int, description: Int, current: () -> String, open: (() -> Unit)? = null) {
         val config = resources.configuration
-        val stacked = config.screenWidthDp / config.fontScale < 310
+        val stacked = config.screenWidthDp / config.fontScale < (if (title == R.string.status_bar) 350 else 310)
         val name = label(getString(title), 16, true)
         val value = label("", 15).apply {
             setTextColor(getColor(if (open == null) R.color.muted else R.color.link))
@@ -186,7 +198,7 @@ class SettingsActivity : LumiActivity() {
     private fun LinearLayout.choice(title: Int, description: Int, labels: List<Int>, selected: () -> Int,
         save: (Int) -> Unit) {
         val names = labels.map { getString(it) }
-        field(title, description, { names.getOrNull(selected()) ?: getString(R.string.separate_effects) }) {
+        field(title, description, { names.getOrNull(selected()) ?: getString(R.string.separate_values) }) {
             dialogs.choose(title, names, selected(), save)
         }
     }
@@ -194,6 +206,7 @@ class SettingsActivity : LumiActivity() {
     private fun LinearLayout.toggle(title: Int, description: Int, key: String, default: Boolean, off: Int, on: Int) {
         choice(title, description, listOf(off, on), { if (settings.getBoolean(key, default)) 1 else 0 }) {
             settings.edit().putBoolean(key, it == 1).apply()
+            if (key == FULLSCREEN) applyDisplayPreferences()
         }
     }
 
@@ -202,24 +215,6 @@ class SettingsActivity : LumiActivity() {
         choice(title, description, labels, { settings.choice(key, default).ordinal }) {
             settings.edit().putString(key, values[it].name).apply()
             if (key == ROTATION) applyDisplayPreferences()
-        }
-    }
-
-    private fun LinearLayout.effects(vararg keys: String) {
-        val shared = keys.size == 2
-        val labels = listOf(R.string.none, R.string.slide, R.string.fade, R.string.paper_turn)
-        val description = when {
-            shared -> R.string.animation_description
-            keys.first() == IMAGE_EFFECT -> R.string.image_effect_description
-            else -> R.string.text_effect_description
-        }
-        choice(if (shared) R.string.animation else R.string.effect, description, labels, {
-            val effect = settings.choice(keys.first(), TurnEffect.SLIDE)
-            if (shared && settings.choice(IMAGE_EFFECT, TurnEffect.SLIDE) != effect) -1 else effect.ordinal
-        }) { index ->
-            val editor = settings.edit()
-            for (key in keys) editor.putString(key, TurnEffect.entries[index].name)
-            editor.apply()
         }
     }
 }

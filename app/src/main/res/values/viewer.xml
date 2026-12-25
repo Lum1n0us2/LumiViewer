@@ -11,7 +11,9 @@
     <string name="wide_mode">가로 화면</string>
     <string name="one_page">한 쪽씩 보기</string>
     <string name="two_pages">넓을 때 양면 보기</string>
-    <string name="effect">페이지 전환 효과</string>
+    <string name="battery_remaining">배터리 %1$d%%</string>
+    <string name="battery_unknown">배터리 잔량을 확인할 수 없습니다.</string>
+    <string name="status_chapter_page">%1$d/%2$d장 %3$s쪽</string>
     <string name="none">없음</string>
     <string name="slide">슬라이드</string>
     <string name="fade">페이드</string>

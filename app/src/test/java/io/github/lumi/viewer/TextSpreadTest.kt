@@ -26,29 +26,27 @@ import java.util.concurrent.TimeUnit
 class TextSpreadTest {
     private val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Lumi)
 
-    @Test fun textAndImageSpreadPreferencesAreIndependent() {
+    @Test fun landscapeChoiceUpdatesTextAndImageSpreadsTogetherWithoutChangingReadingMode() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             val screen = controller.get()
-            assertEquals("넓을 때 양면 보기", screen.settingValue("가로 화면", 1))
-            val effects = screen.openSetting("페이지 전환 효과", 1)
+            assertEquals("넓을 때 양면 보기", screen.settingValue("가로 화면"))
+            val effects = screen.openSetting("애니메이션")
             shadowOf(Looper.getMainLooper()).idleFor(64, TimeUnit.MILLISECONDS)
             val paper = effects.listView.labels().first { it.text.toString() == "종이 넘김" }
             assertTrue(paper.getGlobalVisibleRect(Rect()))
             effects.dismiss()
             screen.selectOption("읽기 방식", "페이지 넘김")
-            screen.selectOption("가로 화면", "한 쪽씩 보기", 1)
+            screen.selectOption("가로 화면", "한 쪽씩 보기")
             assertTrue(context.viewerOptions().paged)
             assertFalse(context.viewerOptions().textWide)
-            assertTrue(context.viewerOptions().wide)
-            assertEquals("넓을 때 양면 보기", screen.settingValue("가로 화면"))
-            screen.selectOption("가로 화면", "한 쪽씩 보기")
-            assertEquals("한 쪽씩 보기", screen.settingValue("가로 화면", 1))
-            screen.selectOption("가로 화면", "넓을 때 양면 보기", 1)
-            controller.recreate()
-            assertEquals("넓을 때 양면 보기", controller.get().settingValue("가로 화면", 1))
-            assertTrue(context.viewerOptions().textWide)
             assertFalse(context.viewerOptions().wide)
-            assertEquals("한 쪽씩 보기", controller.get().settingValue("가로 화면"))
+            assertEquals("한 쪽씩 보기", screen.settingValue("가로 화면"))
+            screen.selectOption("가로 화면", "넓을 때 양면 보기")
+            controller.recreate()
+            assertEquals("넓을 때 양면 보기", controller.get().settingValue("가로 화면"))
+            assertTrue(context.viewerOptions().paged)
+            assertTrue(context.viewerOptions().textWide)
+            assertTrue(context.viewerOptions().wide)
         }
     }
 

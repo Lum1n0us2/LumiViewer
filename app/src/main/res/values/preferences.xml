@@ -11,7 +11,19 @@
     <string name="brightness">화면 밝기</string>
     <string name="brightness_system">시스템 밝기 연동</string>
     <string name="brightness_percent">%1$d%%</string>
-    <string name="reader_display">뷰어 화면</string>
+    <string name="reader_display">앱 화면</string>
+    <string name="status_bar">상태바</string>
+    <string name="status_hidden">표시하지 않음</string>
+    <string name="status_clock">현재 시각</string>
+    <string name="status_file">파일명</string>
+    <string name="status_page">페이지</string>
+    <string name="status_progress">진행률</string>
+    <string name="status_clock_page">현재 시각 + 페이지</string>
+    <string name="status_clock_progress">현재 시각 + 진행률</string>
+    <string name="status_file_page">파일명 + 페이지</string>
+    <string name="status_file_progress">파일명 + 진행률</string>
+    <string name="status_file_page_progress">파일명 + 페이지 + 진행률</string>
+    <string name="status_clock_file_page">현재 시각 + 파일명 + 페이지</string>
     <string name="show_status_bar">시스템 상태바 표시</string>
     <string name="fullscreen">전체화면</string>
     <string name="enabled">사용 중</string>
@@ -22,7 +34,7 @@
     <string name="tap_drag">탭 + 드래그</string>
     <string name="volume">음량 버튼</string>
     <string name="animation">애니메이션</string>
-    <string name="separate_effects">뷰어별 설정</string>
+    <string name="separate_values">뷰어별 설정</string>
     <string name="hide_recents">내용 감추기</string>
     <string name="hide_preview">최근 앱에서 미리보기 감추기</string>
     <string name="hide_locked">비밀번호 사용 중에는 최근 앱 미리보기를 항상 감춥니다.</string>
@@ -44,7 +56,8 @@
     <string name="version_description">괄호 안의 숫자는 앱의 빌드 번호입니다.</string>
     <string name="rotation_description">화면을 자동으로 돌리거나 방향을 고정합니다.</string>
     <string name="brightness_description">시스템 밝기를 따르거나 앱 밝기만 조절합니다.</string>
-    <string name="display_description">전체화면은 상태바와 내비게이션 바를 숨깁니다.</string>
+    <string name="display_description">앱 전체에서 시스템 바를 표시하거나 숨깁니다.</string>
+    <string name="status_description">시각을 표시하면 배터리 잔량도 함께 보입니다.</string>
     <string name="password_description">앱을 시작하거나 다시 열 때 비밀번호를 묻습니다.</string>
     <string name="input_description">탭, 드래그 또는 음량 버튼으로 쪽을 넘깁니다.</string>
     <string name="volume_description">음량 줄이기는 다음 쪽, 키우기는 이전 쪽입니다.</string>
@@ -52,10 +65,7 @@
     <string name="privacy_description">최근 앱 화면에서 미리보기를 숨깁니다.</string>
     <string name="fit_description">자동은 세로로 긴 그림을 화면 폭에 맞춥니다.</string>
     <string name="order_description">무작위로 열면 열람 기록을 남기지 않습니다.</string>
-    <string name="image_wide_description">넓은 가로 화면에서 두 쪽씩 볼 수 있습니다.</string>
-    <string name="image_effect_description">그림, ZIP 만화, PDF에만 적용합니다.</string>
+    <string name="wide_description">넓은 화면에서 한 쪽씩 또는 두 쪽씩 봅니다.</string>
     <string name="mode_description">글을 위아래로 밀거나 쪽 단위로 넘깁니다.</string>
     <string name="font_description">TXT와 EPUB의 본문 크기를 조절합니다.</string>
-    <string name="text_effect_description">TXT와 EPUB에서 쪽을 넘길 때 적용합니다.</string>
-    <string name="text_wide_description">페이지 넘김 모드에서 두 쪽씩 볼 수 있습니다.</string>
 </resources>

@@ -1,6 +1,7 @@
 <resources>
     <color name="paper">#FFFFFF</color>
     <color name="ink">#1A1A1A</color>
+    <color name="status_ink">#FFD38A</color>
     <color name="muted">#4A4A4A</color>
     <color name="rule">#D9DCE1</color>
     <color name="settings_section">#F0F2F5</color>

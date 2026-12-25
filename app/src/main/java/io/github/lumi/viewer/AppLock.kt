@@ -102,6 +102,6 @@ internal class AppLock(private val owner: LumiActivity) {
         }
         prompt = dialog
         if (unlock) dialog.setOnCancelListener { owner.finish() }
-        dialog.show()
+        dialog.showAppDialog()
     }
 }

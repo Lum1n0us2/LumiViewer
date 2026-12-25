@@ -9,14 +9,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
-import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.WindowInsets
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -30,6 +28,7 @@ internal val Context.dialogTheme get() = if (dark) android.R.style.Theme_Materia
     else android.R.style.Theme_Material_Light_Dialog_Alert
 
 abstract class LumiActivity : Activity() {
+    internal open val readerWindow get() = false
     internal val appLock = AppLock(this)
     protected val appLocked get() = appLock.locked
 
@@ -50,6 +49,11 @@ abstract class LumiActivity : Activity() {
         applyDisplayPreferences()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyFullscreen()
+    }
+
     override fun onStop() {
         appLock.stop()
         super.onStop()
@@ -66,16 +70,8 @@ abstract class LumiActivity : Activity() {
         super.attachBaseContext(base.createConfigurationContext(config))
     }
 
-    @Suppress("DEPRECATION")
     fun setScreen(view: View) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false)
-            view.setOnApplyWindowInsetsListener { root, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                root.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                insets
-            }
-        }
+        window.prepareAppScreen(view)
         setContentView(view)
     }
 }
