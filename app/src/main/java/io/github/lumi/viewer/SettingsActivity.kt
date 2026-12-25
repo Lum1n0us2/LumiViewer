@@ -128,8 +128,12 @@ class SettingsActivity : LumiActivity() {
         heading(R.string.image_viewer)
         enumChoice(R.string.image_fit, R.string.fit_description, IMAGE_FIT, ImageFit.entries, ImageFit.AUTO,
             listOf(R.string.fit_auto, R.string.fit_width, R.string.fit_height, R.string.fit_screen, R.string.fit_fill))
-        enumChoice(R.string.image_order, R.string.order_description, IMAGE_ORDER, ImageOrder.entries, ImageOrder.ASCENDING,
-            listOf(R.string.order_random, R.string.order_ascending, R.string.order_descending))
+        choice(R.string.image_order, R.string.order_description, imageOrderChoices.map { it.second }, {
+            val order = settings.imageOrderPreference()
+            imageOrderChoices.indexOfFirst { it.first == order }
+        }) {
+            settings.edit().putString(IMAGE_ORDER, imageOrderChoices[it].first.name).apply()
+        }
     }
 
     private fun LinearLayout.text() {
@@ -181,6 +185,8 @@ class SettingsActivity : LumiActivity() {
                 title == R.string.hide_recents && hasAppPassword() -> R.string.hide_locked
                 title == R.string.page_input && settings.choice(PAGE_INPUT, PageInput.BOTH) == PageInput.VOLUME ->
                     R.string.volume_description
+                title == R.string.image_order && settings.imageOrderPreference() == ImageOrder.ASK ->
+                    R.string.order_ask_description
                 else -> description
             })
         }

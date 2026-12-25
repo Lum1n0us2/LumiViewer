@@ -27,6 +27,8 @@ class MediaBook(
     private var closed = false
     val count = archive?.count ?: pdf?.pageCount ?: 1
 
+    internal fun sortedIndices(order: ImageOrder): IntArray? = archive?.sortedIndices(order)
+
     init {
         require(archive != null || pdf != null || extension in imageExtensions)
         if (count == 0) {

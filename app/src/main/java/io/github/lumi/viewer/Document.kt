@@ -19,42 +19,6 @@ internal class OpenError(val messageId: Int) : IOException()
 
 internal const val IMAGE_FOLDER = "imageFolder"
 
-internal enum class ImageOrder { RANDOM, ASCENDING, DESCENDING }
-
-// Shuffle the whole book for ordinary files. For very large PDFs, interleave
-// shuffled groups instead, bounding the extra memory regardless of page count.
-internal class ShuffledPages(private val count: Int, seed: Long, private val selected: Int?) {
-    private val random = Random(seed)
-    private val groupSize = minOf(count, 65_536)
-    private val fullGroups = count / groupSize
-    private fun permutation(size: Int) = IntArray(size) { it }.apply { shuffle(random) }
-    private val groups = permutation(fullGroups)
-    private val pages = permutation(groupSize)
-    private val tail = permutation(count % groupSize)
-    // An incomplete last group must have a chance to appear at the start, too.
-    private val start = if (tail.isEmpty()) 0 else random.nextInt(count)
-    private val first = pageAt(0)
-
-    private fun pageAt(index: Int): Int {
-        val slot = ((start.toLong() + index) % count).toInt()
-        val group = slot / groupSize
-        val position = slot % groupSize
-        return if (group < fullGroups) pages[position] * fullGroups + groups[group]
-            else fullGroups * groupSize + tail[position]
-    }
-
-    operator fun get(index: Int): Int {
-        // Swap the chosen folder image into first place without dropping a page.
-        val page = pageAt(index)
-        return when {
-            selected == null -> page
-            index == 0 -> selected
-            page == selected -> first
-            else -> page
-        }
-    }
-}
-
 internal class Document(private val context: Context, val uri: Uri) : Closeable {
     private var descriptor: ParcelFileDescriptor? = null
     private var temporary: File? = null
@@ -67,8 +31,8 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
     lateinit var format: String
         private set
     private var images = emptyList<LibraryEntry>()
-    private var order = ImageOrder.ASCENDING
-    private var shuffle: ShuffledPages? = null
+    private var selectedImage: Int? = null
+    private var sequence: ImageSequence? = null
     val count get() = if (images.isNotEmpty()) images.size else media?.count ?: checkNotNull(reading).count
 
     fun open(folder: Uri? = null, order: ImageOrder = ImageOrder.ASCENDING, seed: Long = Random.nextLong()) {
@@ -83,7 +47,6 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
             else -> media = MediaBook(file, format, context.resources, context.cacheDir)
         }
         if (media == null) return
-        this.order = order
         if (folder != null && format in imageExtensions) {
             // A provider may allow opening this image but deny enumerating its parent.
             val entries = try {
@@ -92,28 +55,26 @@ internal class Document(private val context: Context, val uri: Uri) : Closeable 
                 emptyList()
             }
             val siblings = entries.filter { !it.isFolder && it.format in imageExtensions }
-            if (siblings.any { it.uri == uri }) images = siblings
+            selectedImage = siblings.indexOfFirst { it.uri == uri }.takeIf { it >= 0 }
+            if (selectedImage != null) images = siblings
         }
-        if (order == ImageOrder.RANDOM) {
-            val selected = images.indexOfFirst { it.uri == uri }.takeIf { it >= 0 }
-            shuffle = ShuffledPages(count, seed, selected)
-        }
+        applyImageOrder(order, seed)
     }
 
-    fun sourceIndex(index: Int) = when (order) {
-        ImageOrder.ASCENDING -> index
-        ImageOrder.DESCENDING -> count - 1 - index
-        ImageOrder.RANDOM -> checkNotNull(shuffle)[index]
+    fun applyImageOrder(order: ImageOrder, seed: Long) {
+        val book = media ?: return
+        val sorted = if (images.isEmpty()) book.sortedIndices(order) else
+            order.sortedIndices(images, LibraryEntry::name, LibraryEntry::modified, LibraryEntry::size)
+        sequence = ImageSequence(count, order, seed, selectedImage, sorted)
     }
+
+    fun sourceIndex(index: Int) = sequence?.sourceIndex(index) ?: index
 
     fun imageAt(index: Int) = if (index in images.indices) images[sourceIndex(index)] else null
 
     fun initialIndex(recent: Recent?): Int {
-        if (order == ImageOrder.RANDOM) return 0
-        val source = if (images.isNotEmpty()) images.indexOfFirst { it.uri == uri }
-            else recent?.index?.coerceIn(0, count - 1) ?: return 0
-        // Ascending and descending mappings are their own inverses.
-        return sourceIndex(source)
+        val source = selectedImage ?: recent?.index?.coerceIn(0, count - 1) ?: return 0
+        return sequence?.initialIndex(source) ?: source
     }
 
     fun renderImage(

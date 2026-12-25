@@ -1,6 +1,7 @@
 package io.github.lumi.viewer
 
 import android.content.Context
+import android.content.SharedPreferences
 
 internal const val TEXT_EFFECT = "textEffect"
 internal const val IMAGE_EFFECT = "imageEffect"
@@ -11,6 +12,19 @@ internal const val PAGE_INPUT = "pageInput"
 internal const val IMAGE_FIT = "imageFit"
 internal const val IMAGE_ORDER = "imageOrder"
 internal const val STATUS_BAR = "statusBar"
+
+// Date, size and extension sorts are local to one reading session.
+internal val imageOrderChoices = listOf(
+    ImageOrder.ASK to R.string.order_ask,
+    ImageOrder.RANDOM to R.string.order_random,
+    ImageOrder.ASCENDING to R.string.order_ascending,
+    ImageOrder.DESCENDING to R.string.order_descending
+)
+
+internal fun SharedPreferences.imageOrderPreference(): ImageOrder {
+    val saved = choice(IMAGE_ORDER, ImageOrder.ASCENDING)
+    return if (imageOrderChoices.any { it.first == saved }) saved else ImageOrder.ASCENDING
+}
 
 internal enum class StatusMode(
     val label: Int,
@@ -56,7 +70,7 @@ internal fun Context.viewerOptions() = with(settings) {
         getBoolean(TEXT_WIDE, true),
         choice(PAGE_INPUT, PageInput.BOTH),
         choice(IMAGE_FIT, ImageFit.AUTO),
-        choice(IMAGE_ORDER, ImageOrder.ASCENDING),
+        imageOrderPreference(),
         screenMode(),
         choice(STATUS_BAR, StatusMode.CLOCK_FILE_PAGE)
     )

@@ -1,6 +1,7 @@
 package io.github.lumi.viewer
 
 import android.animation.ValueAnimator
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
@@ -46,6 +47,7 @@ open class ReaderActivity : LumiActivity() {
     private lateinit var body: PaperSurface
     private var status: ReaderStatusBar? = null
     private lateinit var filename: TextView
+    private lateinit var configure: View
     private lateinit var smaller: View
     private lateinit var larger: View
     private lateinit var previous: View
@@ -68,12 +70,21 @@ open class ReaderActivity : LumiActivity() {
     private var triedPersistingAccess = false
     private var scroll: ScrollView? = null
     private var shuffleSeed = Random.nextLong()
-    private val shuffled get() = document.media != null && options.imageOrder == ImageOrder.RANDOM
+    private var sessionOrder: ImageOrder? = null
+    private var waitingForOrder = false
+    private var orderDialog: AlertDialog? = null
+    private var resumed = false
+    private val activeOrder get() = sessionOrder ?: options.imageOrder
+    private val shuffled get() = document.media != null && activeOrder == ImageOrder.RANDOM
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         options = viewerOptions()
-        val resumingShuffle = options.imageOrder == ImageOrder.RANDOM &&
+        if (options.imageOrder == ImageOrder.ASK) {
+            val saved = savedInstanceState?.getString("sessionOrder")
+            sessionOrder = ImageOrder.entries.firstOrNull { it.name == saved && it != ImageOrder.ASK }
+        }
+        val resumingShuffle = activeOrder == ImageOrder.RANDOM &&
             savedInstanceState?.containsKey("shuffleSeed") == true
         if (resumingShuffle) shuffleSeed = checkNotNull(savedInstanceState).getLong("shuffleSeed")
         val image = if (imageFolder == null) null else
@@ -93,7 +104,7 @@ open class ReaderActivity : LumiActivity() {
         larger = fontButton("가+", R.string.larger, 2)
         header.addView(smaller)
         header.addView(larger)
-        val configure = settingsButton { document.media != null }.apply { visibility = GONE }
+        configure = settingsButton { document.media != null }.apply { visibility = GONE }
         header.addView(configure)
         body = PaperSurface(this)
         body.cancelRequest = {
@@ -138,44 +149,79 @@ open class ReaderActivity : LumiActivity() {
         }
         setReaderScreen(readingArea, header, footer, options.screenMode, status)
         setControls(controlsVisible)
-        val shuffledIndex = if (resumingShuffle) savedInstanceState?.getInt("shuffleIndex") else null
-        whenUnlocked { openDocument(configure, shuffledIndex) }
+        val savedIndex = when {
+            resumingShuffle -> savedInstanceState?.getInt("shuffleIndex")
+            sessionOrder != null && savedInstanceState?.containsKey("sessionIndex") == true ->
+                savedInstanceState.getInt("sessionIndex")
+            else -> null
+        }
+        whenUnlocked { openDocument(savedIndex) }
     }
 
-    private fun openDocument(configure: View, shuffledIndex: Int?) {
+    private fun openDocument(savedIndex: Int?) {
         val folder = imageFolder
-        val order = options.imageOrder
+        val order = activeOrder
         load({ document.open(folder, order, shuffleSeed) }, { recreate() }) {
-            opened = true
-            filename.text = document.name
-            configure.visibility = VISIBLE
-            if (document.reading != null) {
-                smaller.visibility = VISIBLE
-                larger.visibility = VISIBLE
-                updateFontButtons()
+            if (order == ImageOrder.ASK && document.media != null && document.count > 1) {
+                waitingForOrder = true
+                body.removeAllViews()
+                promptForOrder()
+            } else {
+                beginReading(savedIndex)
             }
-            setControls(controlsVisible)
-            val last = if (shuffled) null else history.list().firstOrNull { it.uri == document.uri }
-            index = if (shuffled && shuffledIndex != null) shuffledIndex.coerceIn(0, document.count - 1)
-                else document.initialIndex(last)
-            // Wait for the full reading area, including the display cutout insets.
-            body.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
-                override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
-                    oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
-                    if (v.width <= 0 || v.height <= 0) return
-                    v.removeOnLayoutChangeListener(this)
-                    val density = resources.displayMetrics.density
-                    if (document.media != null)
-                        spread = spreadSize(options.wide, v.width, v.height, density, document.count)
-                    if (paged)
-                        textColumns = spreadSize(options.textWide, v.width, v.height, density)
-                    main.post {
-                        if (!isFinishing && !isDestroyed) render(last?.scroll ?: 0f)
-                    }
-                }
-            })
-            body.requestLayout()
         }
+    }
+
+    private fun lastRead() = history.list().firstOrNull { it.uri == document.uri }
+
+    private fun promptForOrder() {
+        if (!waitingForOrder || !resumed || orderDialog != null) return
+        whenUnlocked {
+            if (!resumed || isFinishing || isDestroyed) return@whenUnlocked
+            val resumePage = lastRead()?.index?.takeIf { it in 1 until document.count }?.plus(1)
+            orderDialog = readingOrderDialog(document.name, document.count, document.format == "pdf", resumePage) { order ->
+                waitingForOrder = false
+                orderDialog = null
+                sessionOrder = order
+                // The file is already indexed. Sort the metadata on the worker
+                // before decoding a page or creating any history entry.
+                load({ document.applyImageOrder(order, shuffleSeed) }, { recreate() }) {
+                    beginReading()
+                }
+            }
+        }
+    }
+
+    private fun beginReading(savedIndex: Int? = null) {
+        opened = true
+        filename.text = document.name
+        configure.visibility = VISIBLE
+        if (document.reading != null) {
+            smaller.visibility = VISIBLE
+            larger.visibility = VISIBLE
+            updateFontButtons()
+        }
+        setControls(controlsVisible)
+        val resume = !shuffled && (sessionOrder == null || sessionOrder == ImageOrder.ASCENDING)
+        val last = if (resume) lastRead() else null
+        index = savedIndex?.coerceIn(0, document.count - 1) ?: document.initialIndex(last)
+        // Wait for the full reading area, including the display cutout insets.
+        body.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
+                oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
+                if (v.width <= 0 || v.height <= 0) return
+                v.removeOnLayoutChangeListener(this)
+                val density = resources.displayMetrics.density
+                if (document.media != null)
+                    spread = spreadSize(options.wide, v.width, v.height, density, document.count)
+                if (paged)
+                    textColumns = spreadSize(options.textWide, v.width, v.height, density)
+                main.post {
+                    if (!isFinishing && !isDestroyed) render(last?.scroll ?: 0f)
+                }
+            }
+        })
+        body.requestLayout()
     }
 
     private fun setControls(visible: Boolean) {
@@ -190,6 +236,7 @@ open class ReaderActivity : LumiActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         if (!::document.isInitialized) return
         val updated = viewerOptions()
         val reflow = if (document.reading != null)
@@ -198,20 +245,26 @@ open class ReaderActivity : LumiActivity() {
         else updated.wide != options.wide || updated.imageOrder != options.imageOrder ||
             updated.imageFit != options.imageFit ||
             (updated.imageEffect == TurnEffect.PAPER && options.imageEffect != TurnEffect.PAPER)
-        if (updated.screenMode != options.screenMode || updated.statusMode != options.statusMode || (opened && reflow)) {
+        if (updated.screenMode != options.screenMode || updated.statusMode != options.statusMode ||
+            (opened && reflow) || (!opened && updated.imageOrder != options.imageOrder)) {
             recreate()
         } else {
             options = updated
+            promptForOrder()
             if (showing) setGestureMode()
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("controlsVisible", controlsVisible)
+        sessionOrder?.let { outState.putString("sessionOrder", it.name) }
         if (opened && shuffled) {
             outState.putLong("shuffleSeed", shuffleSeed)
             outState.putInt("shuffleIndex", index)
             if (imageFolder != null) outState.putString("shuffleAnchor", document.uri.toString())
+        } else if (opened && sessionOrder != null && document.imageAt(index) == null) {
+            // A ZIP or PDF can be rotated before its first page reaches history.
+            outState.putInt("sessionIndex", index)
         }
         if (opened) document.imageAt(index)?.let { outState.putString("image", it.uri.toString()) }
         super.onSaveInstanceState(outState)
@@ -571,9 +624,16 @@ open class ReaderActivity : LumiActivity() {
     }
 
     override fun onPause() {
+        resumed = false
         if (::body.isInitialized) body.finishTurn()
         if (showing) remember(scrollFraction())
         super.onPause()
+    }
+
+    override fun onStop() {
+        orderDialog?.dismiss()
+        orderDialog = null
+        super.onStop()
     }
 
     override fun onDestroy() {

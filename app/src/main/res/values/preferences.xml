@@ -47,6 +47,7 @@
     <string name="fit_screen">화면에 맞춤</string>
     <string name="fit_fill">화면에 채움</string>
     <string name="image_order">뷰어 내 정렬 방법</string>
+    <string name="order_ask">선택 팝업 표시</string>
     <string name="order_random">무작위</string>
     <string name="order_ascending">오름차순</string>
     <string name="order_descending">내림차순</string>
@@ -66,6 +67,7 @@
     <string name="privacy_description">최근 앱 화면에서 미리보기를 숨깁니다.</string>
     <string name="fit_description">자동은 세로로 긴 그림을 화면 폭에 맞춥니다.</string>
     <string name="order_description">무작위로 열면 열람 기록을 남기지 않습니다.</string>
+    <string name="order_ask_description">여러 장을 볼 때마다 읽는 순서를 고릅니다.</string>
     <string name="wide_description">넓은 화면에서 한 쪽씩 또는 두 쪽씩 봅니다.</string>
     <string name="mode_description">글을 위아래로 밀거나 쪽 단위로 넘깁니다.</string>
     <string name="font_description">TXT와 EPUB의 본문 크기를 조절합니다.</string>

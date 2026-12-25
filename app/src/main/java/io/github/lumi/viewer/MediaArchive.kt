@@ -21,6 +21,10 @@ internal class MediaArchive(private val file: File, cacheDir: File? = null) : Cl
     private var closed = false
     val count get() = pages.size
 
+    fun sortedIndices(order: ImageOrder): IntArray? = order.sortedIndices(
+        pages, { it.entry.name }, { it.entry.time }, { it.entry.size }
+    )
+
     init {
         try {
             scan.visit { volume, _, entry ->

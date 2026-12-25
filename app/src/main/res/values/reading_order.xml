@@ -1,0 +1,17 @@
+<resources>
+    <string name="reading_order">읽는 순서</string>
+    <string name="order_count">%1$d쪽</string>
+    <string name="order_pages">쪽 번호</string>
+    <string name="order_modified">수정일</string>
+    <string name="order_older">오래된 순</string>
+    <string name="order_newer">최신순</string>
+    <string name="order_size">파일 크기</string>
+    <string name="order_smaller">작은 순</string>
+    <string name="order_larger">큰 순</string>
+    <string name="order_extension">확장자</string>
+    <string name="order_a_z">A → Z</string>
+    <string name="order_z_a">Z → A</string>
+    <string name="order_accessible_direction">%1$s %2$s</string>
+    <string name="order_resume">%1$d쪽부터</string>
+    <string name="order_no_history">기록을 남기지 않습니다.</string>
+</resources>
