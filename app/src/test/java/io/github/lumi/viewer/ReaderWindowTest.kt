@@ -17,6 +17,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34, 35])
 class ReaderWindowTest {
+    @Test fun visibleSystemBarsReservePageSpaceOnce() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val screen = controller.get()
+            val header = View(screen)
+            val footer = View(screen)
+            val root = screen.setReaderScreen(View(screen), header, footer, fullscreen = false)
+            val size = Insets.of(0, 30, 12, 45)
+            root.dispatchApplyWindowInsets(WindowInsets.Builder()
+                .setInsetsIgnoringVisibility(WindowInsets.Type.systemBars(), size).build())
+            assertEquals(30, root.paddingTop)
+            assertEquals(45, root.paddingBottom)
+            assertEquals(12, root.paddingRight)
+            assertEquals(screen.dp(4), header.paddingTop)
+            assertEquals(screen.dp(4), footer.paddingBottom)
+        }
+    }
+
     @Test fun barsReserveSpaceOnlyWithinTheOverlays() {
         Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
             val screen = controller.get()

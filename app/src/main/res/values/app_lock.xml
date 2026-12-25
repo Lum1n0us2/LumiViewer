@@ -1,0 +1,18 @@
+<resources>
+    <string name="lock_open">잠금 풀기</string>
+    <string name="lock_enter">LumiViewer 비밀번호를 입력하세요.</string>
+    <string name="lock_create">비밀번호 설정</string>
+    <string name="lock_change">비밀번호 변경</string>
+    <string name="lock_disable">비밀번호 사용 안 함</string>
+    <string name="lock_help">앱을 시작하거나 다시 열 때 비밀번호를 묻습니다. 비밀번호를 잊으면 앱 데이터를 지워야 합니다.</string>
+    <string name="lock_manage">비밀번호 사용을 중지하려면 현재 비밀번호만 입력하고 ‘비밀번호 사용 안 함’을 누르세요.</string>
+    <string name="lock_current">현재 비밀번호</string>
+    <string name="lock_password">비밀번호</string>
+    <string name="lock_new">새 비밀번호</string>
+    <string name="lock_confirm">새 비밀번호 확인</string>
+    <string name="lock_required">비밀번호를 입력하세요.</string>
+    <string name="lock_mismatch">새 비밀번호가 일치하지 않습니다.</string>
+    <string name="lock_wrong">비밀번호가 올바르지 않습니다.</string>
+    <string name="lock_wait">확인 중…</string>
+    <string name="lock_failed">비밀번호를 확인할 수 없습니다. 다시 시도하세요.</string>
+</resources>

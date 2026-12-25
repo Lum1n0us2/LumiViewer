@@ -10,7 +10,9 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -24,8 +26,38 @@ import kotlin.math.roundToInt
 internal val Context.settings get() = getSharedPreferences("reader", Context.MODE_PRIVATE)
 internal val Context.dark get() = resources.configuration.uiMode and
     Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+internal val Context.dialogTheme get() = if (dark) android.R.style.Theme_Material_Dialog_Alert
+    else android.R.style.Theme_Material_Light_Dialog_Alert
 
 abstract class LumiActivity : Activity() {
+    internal val appLock = AppLock(this)
+    protected val appLocked get() = appLock.locked
+
+    protected fun whenUnlocked(action: () -> Unit) = appLock.whenUnlocked(action)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        applyDisplayPreferences()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        appLock.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyDisplayPreferences()
+    }
+
+    override fun onStop() {
+        appLock.stop()
+        super.onStop()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        appLocked || super.dispatchKeyEvent(event)
+
     override fun attachBaseContext(base: Context) {
         val mode = base.settings.getInt("theme", 0)
         if (mode == 0) return super.attachBaseContext(base)

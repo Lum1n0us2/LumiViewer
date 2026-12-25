@@ -30,6 +30,8 @@ class TextSpreadTest {
                 .labels().first { it.text.toString() == title }
             fun checked(title: String) = (label(title) as RadioButton).isChecked
 
+            label("텍스트 뷰어").performClick()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertTrue(checked("넓을 때 양면 보기"))
             assertTrue(label("종이 넘김").getGlobalVisibleRect(Rect()))
             label("페이지 넘김").performClick()
@@ -37,7 +39,7 @@ class TextSpreadTest {
             assertTrue(context.viewerOptions().paged)
             assertFalse(context.viewerOptions().textWide)
             assertTrue(context.viewerOptions().wide)
-            label("이미지 뷰어").performClick()
+            label("그림 뷰어").performClick()
             assertTrue(checked("넓을 때 양면 보기"))
             label("한 쪽씩 보기").performClick()
             label("텍스트 뷰어").performClick()
@@ -47,7 +49,7 @@ class TextSpreadTest {
             assertTrue(checked("넓을 때 양면 보기"))
             assertTrue(context.viewerOptions().textWide)
             assertFalse(context.viewerOptions().wide)
-            label("이미지 뷰어").performClick()
+            label("그림 뷰어").performClick()
             assertTrue(checked("한 쪽씩 보기"))
         }
     }

@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.View.GONE
 import android.view.View.VISIBLE
@@ -22,6 +23,7 @@ import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 // The public entry point only accepts provider URIs. Local paths stay inside this app.
 class ExternalReaderActivity : ReaderActivity() {
@@ -63,13 +65,19 @@ open class ReaderActivity : LumiActivity() {
     private var pendingFraction = 0f
     private var triedPersistingAccess = false
     private var scroll: ScrollView? = null
+    private var shuffleSeed = Random.nextLong()
+    private val shuffled get() = document.media != null && options.imageOrder == ImageOrder.RANDOM
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val uri = if (imageFolder != null && savedInstanceState?.containsKey("image") == true)
-            Uri.parse(savedInstanceState.getString("image")) else documentUri ?: return finish()
-        document = Document(applicationContext, uri)
         options = viewerOptions()
+        val resumingShuffle = options.imageOrder == ImageOrder.RANDOM &&
+            savedInstanceState?.containsKey("shuffleSeed") == true
+        if (resumingShuffle) shuffleSeed = checkNotNull(savedInstanceState).getLong("shuffleSeed")
+        val image = if (imageFolder == null) null else
+            savedInstanceState?.getString(if (resumingShuffle) "shuffleAnchor" else "image")
+        val uri = image?.let(Uri::parse) ?: documentUri ?: return finish()
+        document = Document(applicationContext, uri)
         controlsVisible = savedInstanceState?.getBoolean("controlsVisible") ?: false
         header = row()
         header.addView(icon(R.drawable.back, getString(R.string.back)) { finish() })
@@ -116,10 +124,16 @@ open class ReaderActivity : LumiActivity() {
         footer.expand(slider)
         footer.addView(position)
         footer.addView(next)
-        val layout = setReaderScreen(body, header, footer)
+        setReaderScreen(body, header, footer, options.fullscreen)
         setControls(controlsVisible)
+        val shuffledIndex = if (resumingShuffle) savedInstanceState?.getInt("shuffleIndex") else null
+        whenUnlocked { openDocument(configure, shuffledIndex) }
+    }
+
+    private fun openDocument(configure: View, shuffledIndex: Int?) {
         val folder = imageFolder
-        load({ document.open(folder) }, { recreate() }) {
+        val order = options.imageOrder
+        load({ document.open(folder, order, shuffleSeed) }, { recreate() }) {
             opened = true
             filename.text = document.name
             configure.visibility = VISIBLE
@@ -129,8 +143,9 @@ open class ReaderActivity : LumiActivity() {
                 updateFontButtons()
             }
             setControls(controlsVisible)
-            val last = history.list().firstOrNull { it.uri == uri }
-            index = document.initialIndex(last)
+            val last = if (shuffled) null else history.list().firstOrNull { it.uri == document.uri }
+            index = if (shuffled && shuffledIndex != null) shuffledIndex.coerceIn(0, document.count - 1)
+                else document.initialIndex(last)
             // Wait for the full reading area, including the display cutout insets.
             body.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
                 override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
@@ -139,9 +154,9 @@ open class ReaderActivity : LumiActivity() {
                     v.removeOnLayoutChangeListener(this)
                     val density = resources.displayMetrics.density
                     if (document.media != null)
-                        spread = spreadSize(options.wide, layout.width, layout.height, density, document.count)
+                        spread = spreadSize(options.wide, v.width, v.height, density, document.count)
                     if (paged)
-                        textColumns = spreadSize(options.textWide, layout.width, layout.height, density)
+                        textColumns = spreadSize(options.textWide, v.width, v.height, density)
                     main.post {
                         if (!isFinishing && !isDestroyed) render(last?.scroll ?: 0f)
                     }
@@ -155,26 +170,27 @@ open class ReaderActivity : LumiActivity() {
         controlsVisible = visible
         header.visibility = if (visible) VISIBLE else GONE
         footer.visibility = if (visible && opened && (document.count > 1 || paged)) VISIBLE else GONE
-        window.showReaderBars(visible)
+        window.showReaderBars(visible || !options.fullscreen)
     }
 
     private fun toggleControls() = setControls(!controlsVisible)
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::body.isInitialized) window.showReaderBars(controlsVisible)
+        if (hasFocus && ::body.isInitialized) window.showReaderBars(controlsVisible || !options.fullscreen)
     }
 
     override fun onResume() {
         super.onResume()
-        if (!::options.isInitialized) return
+        if (!::document.isInitialized) return
         val updated = viewerOptions()
         val reflow = if (document.reading != null)
             updated.paged != options.paged || updated.font != options.font ||
                 (updated.paged && updated.textWide != options.textWide)
-        else updated.wide != options.wide ||
+        else updated.wide != options.wide || updated.imageOrder != options.imageOrder ||
+            updated.imageFit != options.imageFit ||
             (updated.imageEffect == TurnEffect.PAPER && options.imageEffect != TurnEffect.PAPER)
-        if (opened && reflow) recreate() else {
+        if (updated.fullscreen != options.fullscreen || (opened && reflow)) recreate() else {
             options = updated
             if (showing) setGestureMode()
         }
@@ -182,6 +198,11 @@ open class ReaderActivity : LumiActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("controlsVisible", controlsVisible)
+        if (opened && shuffled) {
+            outState.putLong("shuffleSeed", shuffleSeed)
+            outState.putInt("shuffleIndex", index)
+            if (imageFolder != null) outState.putString("shuffleAnchor", document.uri.toString())
+        }
         if (opened) document.imageAt(index)?.let { outState.putString("image", it.uri.toString()) }
         super.onSaveInstanceState(outState)
     }
@@ -208,6 +229,20 @@ open class ReaderActivity : LumiActivity() {
     private fun View.available(enabled: Boolean) {
         isEnabled = enabled
         alpha = if (enabled) 1f else 0.35f
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (appLocked || !opened || options.pageInput != PageInput.VOLUME)
+            return super.dispatchKeyEvent(event)
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> 1
+            KeyEvent.KEYCODE_VOLUME_UP -> -1
+            else -> return super.dispatchKeyEvent(event)
+        }
+        if (showing && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (scroll != null) tapScrollPage(direction) else step(direction)
+        }
+        return true
     }
 
     private fun step(direction: Int) {
@@ -385,7 +420,7 @@ open class ReaderActivity : LumiActivity() {
                 images
             }) { drawables ->
                 val image = spreadView(this, drawables, { document.imageAt(it)?.name ?: document.name },
-                    first, ::step, { errorPanel(it, retry) }, ::toggleControls)
+                    first, ::step, { errorPanel(it, retry) }, ::toggleControls, fit = options.imageFit)
                 ReaderPage(image, page)
             }
         }
@@ -400,6 +435,7 @@ open class ReaderActivity : LumiActivity() {
     private fun effect() = if (document.reading != null) options.textEffect else options.imageEffect
 
     private fun setGestureMode() {
+        body.pageInput = options.pageInput
         body.prepare = if (effect() == TurnEffect.PAPER) ::preview else null
         body.onCenterTap = if (document.reading != null) ::toggleControls else null
         body.onScrollPageTap = if (scroll != null) ::tapScrollPage else null
@@ -416,7 +452,7 @@ open class ReaderActivity : LumiActivity() {
         body.showPage(page.view, direction, effect())
         setGestureMode()
         showing = true
-        if (!triedPersistingAccess && document.uri.scheme == "content" &&
+        if (!shuffled && !triedPersistingAccess && document.uri.scheme == "content" &&
             !android.provider.DocumentsContract.isTreeUri(document.uri)) {
             triedPersistingAccess = true
             try {
@@ -436,11 +472,13 @@ open class ReaderActivity : LumiActivity() {
     }
 
     private fun remember(fraction: Float) {
+        if (document.media != null &&
+            (shuffled || settings.choice(IMAGE_ORDER, ImageOrder.ASCENDING) == ImageOrder.RANDOM)) return
         val image = document.imageAt(index)
         val record = if (image != null) {
             Recent(image.uri, image.name, checkNotNull(image.format), 0, 1, 0f, imageFolder)
         } else {
-            Recent(document.uri, document.name, document.format, index, document.count, fraction)
+            Recent(document.uri, document.name, document.format, document.sourceIndex(index), document.count, fraction)
         }
         history.remember(record)
     }

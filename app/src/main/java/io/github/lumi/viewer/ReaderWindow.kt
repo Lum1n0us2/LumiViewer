@@ -17,7 +17,7 @@ import android.widget.FrameLayout
 // Keep the page size independent of the controls. A tap must not repaginate text
 // or move a zoomed image when the system bars reappear.
 @Suppress("DEPRECATION")
-internal fun Activity.setReaderScreen(body: View, header: View, footer: View): FrameLayout {
+internal fun Activity.setReaderScreen(body: View, header: View, footer: View, fullscreen: Boolean = true): FrameLayout {
     val root = FrameLayout(this)
     root.addView(body, MATCH_PARENT, MATCH_PARENT)
     val pad = dp(4)
@@ -43,17 +43,19 @@ internal fun Activity.setReaderScreen(body: View, header: View, footer: View): F
         val top = cutout?.safeInsetTop ?: 0
         val right = cutout?.safeInsetRight ?: 0
         val bottom = cutout?.safeInsetBottom ?: 0
-        root.setPadding(left, top, right, bottom)
         val bars = if (Build.VERSION.SDK_INT >= 30) {
             val safe = insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
             Rect(safe.left, safe.top, safe.right, safe.bottom)
         } else {
             Rect(insets.stableInsetLeft, insets.stableInsetTop, insets.stableInsetRight, insets.stableInsetBottom)
         }
-        val start = pad + (bars.left - left).coerceAtLeast(0)
-        val end = pad + (bars.right - right).coerceAtLeast(0)
-        header.setPadding(start, pad + (bars.top - top).coerceAtLeast(0), end, pad)
-        footer.setPadding(start, pad, end, pad + (bars.bottom - bottom).coerceAtLeast(0))
+        if (fullscreen) root.setPadding(left, top, right, bottom)
+        else root.setPadding(maxOf(left, bars.left), maxOf(top, bars.top),
+            maxOf(right, bars.right), maxOf(bottom, bars.bottom))
+        val start = pad + (bars.left - root.paddingLeft).coerceAtLeast(0)
+        val end = pad + (bars.right - root.paddingRight).coerceAtLeast(0)
+        header.setPadding(start, pad + (bars.top - root.paddingTop).coerceAtLeast(0), end, pad)
+        footer.setPadding(start, pad, end, pad + (bars.bottom - root.paddingBottom).coerceAtLeast(0))
         insets
     }
     setContentView(root)

@@ -24,6 +24,7 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
         setWillNotDraw(false)
     }
 
+    var pageInput: PageInput = PageInput.BOTH
     var prepare: ((Int, (PagePreview) -> Unit) -> Boolean)? = null
     var cancelRequest: () -> Unit = {}
     var onScrollPageTap: ((Int) -> Unit)? = null
@@ -90,12 +91,13 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
     private var downY = 0f
     private var drag: Drag? = null
 
-    private fun canStart(): Boolean {
-        if (prepare == null || width == 0 || height == 0 || !ValueAnimator.areAnimatorsEnabled()) return false
+    private fun canStart(direction: Int = 0): Boolean {
+        if (!pageInput.allowsDrag || prepare == null || width == 0 || height == 0 ||
+            !ValueAnimator.areAnimatorsEnabled()) return false
         val current = getChildAt(0) ?: return false
         val touched = if (current is FacingPages)
             current.getChildAt(if (downX < current.width / 2f) 0 else 1) else current
-        return (touched !is ZoomView || touched.canTurnPage) && !current.hasSelection()
+        return (touched !is ZoomView || touched.canSwipePage(direction)) && !current.hasSelection()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -114,7 +116,8 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
                 if (drag == null && tracker != null) {
                     if (dy > slop && dy > abs(dx)) clearTracker()
                     else if (abs(dx) > slop && abs(dx) > dy * 1.5f) {
-                        if (canStart()) begin(event, if (dx < 0f) 1 else -1)
+                        val direction = if (dx < 0f) 1 else -1
+                        if (canStart(direction)) begin(event, direction)
                         else clearTracker()
                     }
                 }
@@ -142,7 +145,7 @@ internal class PaperSurface(context: Context) : FrameLayout(context) {
                 if (scrollStep != 0) {
                     // TextView otherwise takes focus on UP and scrolls to its top padding.
                     cancelChildTouch(event)
-                    onScrollPageTap?.invoke(scrollStep)
+                    if (pageInput.allowsTap) onScrollPageTap?.invoke(scrollStep)
                     scrollStep = 0
                     return true
                 }

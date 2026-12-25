@@ -25,7 +25,8 @@ internal fun spreadView(
     first: Int,
     onPage: (Int) -> Unit,
     errorView: (Throwable) -> View,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    fit: ImageFit = ImageFit.AUTO
 ): View {
     require(pages.size in 1..2)
     fun page(index: Int, alignment: Int): View {
@@ -34,6 +35,7 @@ internal fun spreadView(
             contentDescription = "${name(first + index)}, ${first + index + 1}페이지"
             this.onPage = onPage
             this.onToggle = onToggle
+            fitMode = fit
             setImageDrawable(image)
         }
     }

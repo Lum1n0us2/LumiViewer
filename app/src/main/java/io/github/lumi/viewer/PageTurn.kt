@@ -133,8 +133,9 @@ internal class TextPageFrame @JvmOverloads constructor(
         val dx = event.x - startX
         val dy = event.y - startY
         return when {
-            abs(dx) >= swipeDistance && abs(dx) > 1.5f * abs(dy) -> if (dx < 0) 1 else -1
-            moved || abs(dx) > slop || abs(dy) > slop -> 0
+            readerPageInput.allowsDrag && abs(dx) >= swipeDistance && abs(dx) > 1.5f * abs(dy) ->
+                if (dx < 0) 1 else -1
+            moved || abs(dx) > slop || abs(dy) > slop || !readerPageInput.allowsTap -> 0
             else -> pageTapDirection(startX)
         }
     }

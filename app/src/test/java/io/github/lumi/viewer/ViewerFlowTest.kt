@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.RadioButton
@@ -77,6 +78,97 @@ class ViewerFlowTest {
         assertEquals(content.height, surface.height)
         assertEquals(controls, views().single { it.contentDescription == getString(R.string.settings) }.isShown)
         assertEquals(navigation, seekBar().isShown)
+    }
+
+    @Test fun volumeKeysTurnOncePerPressInPagedAndScrollingText() {
+        app.settings.edit().putString(PAGE_INPUT, PageInput.VOLUME.name)
+            .putString(TEXT_EFFECT, TurnEffect.NONE.name).putBoolean(PAGED, true).apply()
+        tmp.newFile("volume.txt").writeText("음량 키로 읽기\n".repeat(150))
+        open("volume.txt").use { controller ->
+            val reader = controller.get()
+            await { reader.views().any { it is TextPageFrame && it.isLaidOut } }
+            reader.tapReader(0.9f)
+            assertEquals(0, reader.seekBar().progress)
+            fun key(code: Int, action: Int = KeyEvent.ACTION_DOWN, repeats: Int = 0) {
+                assertTrue(reader.dispatchKeyEvent(KeyEvent(0, 0, action, code, repeats)))
+            }
+            key(KeyEvent.KEYCODE_VOLUME_DOWN)
+            key(KeyEvent.KEYCODE_VOLUME_DOWN, repeats = 1)
+            key(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_UP)
+            assertEquals(1, reader.seekBar().progress)
+            key(KeyEvent.KEYCODE_VOLUME_UP)
+            assertEquals(0, reader.seekBar().progress)
+        }
+        app.settings.edit().putBoolean(PAGED, false).apply()
+        open("volume.txt").use { controller ->
+            val reader = controller.get()
+            fun scroll() = reader.views().filterIsInstance<ScrollView>().singleOrNull()
+            await { scroll()?.isLaidOut == true }
+            assertTrue(reader.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN)))
+            shadowOf(Looper.getMainLooper()).idleFor(350, TimeUnit.MILLISECONDS)
+            val view = checkNotNull(scroll())
+            view.computeScroll()
+            assertTrue(view.scrollY in view.height / 2 until view.height)
+        }
+    }
+
+    @Test fun randomOrderKeepsItsPlaceAcrossRecreationWithoutChangingAnyHistory() {
+        app.settings.edit().putString(IMAGE_ORDER, ImageOrder.RANDOM.name)
+            .putString(IMAGE_EFFECT, TurnEffect.NONE.name).apply()
+        val folder = tmp.newFolder("Random")
+        val page = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888)
+        for (number in 1..5) {
+            folder.resolve("$number.png").outputStream().use { page.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        val record = Recent(Uri.parse("lumi://primary/Random/3.png"), "3.png", "png", 0, 1, 0f)
+        History(app).remember(record)
+        open("Random/3.png", "Random").use { c ->
+            await { c.get().images() == 1 }
+            c.get().tapReaderCenter()
+            assertTrue(c.get().label("3.png").isShown)
+            c.get().button("다음 페이지").performClick()
+            await { c.get().images() == 1 && c.get().seekBar().progress == 1 }
+            val fileName = c.get().views().filterIsInstance<TextView>()
+                .single { it.text.endsWith(".png") }.text.toString()
+            assertNotEquals(record.name, fileName)
+            c.recreate()
+            await { c.get().images() == 1 && c.get().seekBar().progress == 1 }
+            assertTrue(c.get().label(fileName).isShown)
+            assertEquals(listOf(record), History(app).list())
+        }
+        assertEquals(listOf(record), History(app).list())
+        tmp.newFile("normal.txt").writeText("텍스트는 기록을 유지합니다.")
+        open("normal.txt").use { await { history?.name == "normal.txt" } }
+        assertEquals(record, History(app).list().last())
+    }
+
+    @Test fun randomZipIgnoresSavedPageAndLeavesRecentPositionAndOrderIntact() {
+        val page = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888)
+        ZipOutputStream(tmp.newFile("archive.zip").outputStream()).use { zip ->
+            for (n in 1..3) {
+                zip.putNextEntry(ZipEntry("$n.png"))
+                page.compress(Bitmap.CompressFormat.PNG, 100, zip)
+                zip.closeEntry()
+            }
+        }
+        val last = Recent(Uri.parse("lumi://primary/archive.zip"), "archive.zip", "zip", 2, 3, 0f)
+        val book = Recent(Uri.parse("lumi://primary/book.txt"), "book.txt", "txt", 0, 1, 0f)
+        History(app).apply { remember(last); remember(book) }
+        app.settings.edit().putString(IMAGE_ORDER, ImageOrder.RANDOM.name)
+            .putString(PAGE_INPUT, PageInput.VOLUME.name).apply()
+        open("archive.zip").use { c ->
+            await { c.get().images() == 1 }
+            assertEquals(0, c.get().seekBar().progress)
+            c.get().dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN))
+            await { c.get().images() == 1 && c.get().seekBar().progress == 1 }
+            assertEquals(listOf(book, last), History(app).list())
+        }
+        assertEquals(listOf(book, last), History(app).list())
+        app.settings.edit().putString(IMAGE_ORDER, ImageOrder.ASCENDING.name).apply()
+        open("archive.zip").use { c ->
+            await { c.get().images() == 1 }
+            assertEquals(2, c.get().seekBar().progress)
+        }
     }
 
     @Test fun edgeTapsScrollOneScreenAndReturnToThePreviousChapterBottom() {
@@ -179,16 +271,18 @@ class ViewerFlowTest {
         assertEquals(SettingsActivity::class.java.name, intent.component?.className)
         Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use { controller ->
             val screen = controller.get()
+            assertTrue(screen.label("공통").isSelected)
+            screen.label("텍스트 뷰어").performClick()
             assertTrue((screen.label("세로 스크롤") as RadioButton).isChecked)
             screen.label("페이지 넘김").performClick()
             screen.button("글자 키우기").performClick()
             screen.label("페이드").performClick()
-            screen.label("이미지 뷰어").performClick()
+            screen.label("그림 뷰어").performClick()
             assertTrue((screen.label("슬라이드") as RadioButton).isChecked)
             screen.label("한 쪽씩 보기").performClick()
             screen.label("없음").performClick()
             controller.recreate()
-            assertTrue(controller.get().label("이미지 뷰어").isSelected)
+            assertTrue(controller.get().label("그림 뷰어").isSelected)
             assertTrue((controller.get().label("없음") as RadioButton).isChecked)
             controller.get().label("텍스트 뷰어").performClick()
             assertTrue((controller.get().label("페이드") as RadioButton).isChecked)
@@ -199,10 +293,11 @@ class ViewerFlowTest {
     @Test fun paperTurnsInPagedTextKeepTheImageDefaultAndRestoreTheFirstPage() {
         Robolectric.buildActivity(SettingsActivity::class.java).setup().use { controller ->
             val screen = controller.get()
+            screen.label("텍스트 뷰어").performClick()
             assertTrue((screen.label("슬라이드") as RadioButton).isChecked)
             screen.label("페이지 넘김").performClick()
             screen.label("종이 넘김").performClick()
-            screen.label("이미지 뷰어").performClick()
+            screen.label("그림 뷰어").performClick()
             assertTrue((screen.label("슬라이드") as RadioButton).isChecked)
             controller.recreate()
             controller.get().label("텍스트 뷰어").performClick()
@@ -253,7 +348,7 @@ class ViewerFlowTest {
             val intent = shadowOf(c.get()).nextStartedActivity
             Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use { controller ->
                 val screen = controller.get()
-                assertTrue(screen.label("이미지 뷰어").isSelected)
+                assertTrue(screen.label("그림 뷰어").isSelected)
                 assertTrue((screen.label("없음") as RadioButton).isChecked)
                 screen.label("종이 넘김").performClick()
                 controller.recreate()
@@ -342,7 +437,7 @@ class ViewerFlowTest {
             c.get().button("설정").performClick()
             val intent = shadowOf(c.get()).nextStartedActivity
             Robolectric.buildActivity(SettingsActivity::class.java, intent).setup().use {
-                assertTrue(it.get().label("이미지 뷰어").isSelected)
+                assertTrue(it.get().label("그림 뷰어").isSelected)
             }
         }
         open("Books/1.png").use { c ->

@@ -46,6 +46,7 @@ open class BrowserActivity : LumiActivity() {
     private var grid = false
     private var newest = false
     private var ready = false
+    private var popup: AlertDialog? = null
 
     private lateinit var listing: GridView
     private lateinit var info: ScrollView
@@ -228,18 +229,15 @@ open class BrowserActivity : LumiActivity() {
         startActivity(Intent(this, BrowserActivity::class.java).putExtra(EXTRA_LINKED, true))
     }
 
-    private val dialogTheme get() = if (dark) android.R.style.Theme_Material_Dialog_Alert
-        else android.R.style.Theme_Material_Light_Dialog_Alert
-
     private fun chooseStorage() {
         // Recheck mounted volumes each time so that inserted and removed SD cards are reflected.
         val token = generation
         worker.execute {
             val volumes = runCatching { SharedStorage.volumes(applicationContext) }.getOrDefault(emptyList())
             main.post {
-                if (isFinishing || isDestroyed || token != generation) return@post
+                if (isFinishing || isDestroyed || appLocked || token != generation) return@post
                 val labels = volumes.map { it.name } + getString(R.string.locations)
-                AlertDialog.Builder(this, dialogTheme)
+                popup = AlertDialog.Builder(this, dialogTheme)
                     .setTitle(R.string.storage_locations)
                     .setItems(labels.toTypedArray()) { _, index ->
                         if (index == volumes.size) linkedFolders()
@@ -424,7 +422,7 @@ open class BrowserActivity : LumiActivity() {
     }
 
     private fun confirmDisconnect(entry: LibraryEntry) {
-        AlertDialog.Builder(this, dialogTheme)
+        popup = AlertDialog.Builder(this, dialogTheme)
             .setTitle(R.string.disconnect)
             .setMessage(getString(R.string.disconnect_confirm, entry.name))
             .setNegativeButton(android.R.string.cancel, null)
@@ -480,6 +478,12 @@ open class BrowserActivity : LumiActivity() {
 
     @Deprecated("Handle directory traversal before leaving the browser")
     override fun onBackPressed() = back()
+
+    override fun onStop() {
+        popup?.dismiss()
+        popup = null
+        super.onStop()
+    }
 
     override fun onDestroy() {
         cancelLoad()

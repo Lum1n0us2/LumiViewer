@@ -2,12 +2,12 @@
     <string name="settings">설정</string>
     <string name="toggle_controls">도구 모음 전환</string>
     <string name="text_viewer">텍스트 뷰어</string>
-    <string name="image_viewer">이미지 뷰어</string>
+    <string name="image_viewer">그림 뷰어</string>
     <string name="text_mode">읽기 방식</string>
     <string name="scroll_mode">세로 스크롤</string>
     <string name="page_mode">페이지 넘김</string>
-    <string name="text_help">왼쪽 끝은 이전 쪽, 오른쪽 끝은 다음 쪽입니다. 세로 스크롤에서는 한 화면씩 이동합니다.</string>
-    <string name="image_help">왼쪽 끝은 이전 쪽, 오른쪽 끝은 다음 쪽입니다. 두 번 누르면 확대하거나 원래 크기로 돌아갑니다.</string>
+    <string name="text_help">세로 스크롤에서 페이지를 넘기면 한 화면씩 이동합니다.</string>
+    <string name="image_help">그림을 두 번 누르면 확대하거나 원래 크기로 돌아갑니다.</string>
     <string name="font_size">글자 크기</string>
     <string name="font_value">%1$d sp</string>
     <string name="wide_mode">가로 화면</string>
