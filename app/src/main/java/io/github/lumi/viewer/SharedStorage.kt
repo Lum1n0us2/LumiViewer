@@ -10,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 
 internal object SharedStorage {
     private val mounted = setOf(Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY)
@@ -18,6 +19,8 @@ internal object SharedStorage {
     fun volumes(context: Context): List<LibraryEntry> = checked {
         mounts(context).map { it.entry }
     }
+
+    fun searchVolumes(context: Context): List<Volume> = checked { mounts(context) }
 
     fun list(context: Context, folder: Uri): List<LibraryEntry> = checked {
         mount(context, folder).list(folder)
@@ -66,19 +69,35 @@ internal object SharedStorage {
         val entry = LibraryEntry(Uri.Builder().scheme("lumi").authority(id).build(), label, true)
 
         fun list(uri: Uri): List<LibraryEntry> {
-            val folder = resolve(uri)
-            val names = folder.list() ?: denied()
-            val entries = names.mapNotNull { name ->
-                val child = child(folder, name) ?: return@mapNotNull null
-                val directory = child.isDirectory
-                if (!directory && !child.isFile) return@mapNotNull null
-                val format = if (directory) null else Document.formatFor(name, null) ?: return@mapNotNull null
-                LibraryEntry(
-                    uri.buildUpon().appendPath(name).build(), name, directory,
-                    if (directory) null else child.length(), child.lastModified().takeIf { it > 0 }, format
-                )
-            }
+            val entries = mutableListOf<LibraryEntry>()
+            forEachChild(uri) { entries.add(it) }
             return sortedEntries(entries, newest = false)
+        }
+
+        fun forEachChild(
+            uri: Uri,
+            signal: CancellationSignal? = null,
+            matches: (String) -> Boolean = { true },
+            visit: (LibraryEntry) -> Unit
+        ) = checked {
+            signal?.throwIfCanceled()
+            val folder = resolve(uri)
+            Files.newDirectoryStream(folder.toPath()).use { stream ->
+                for (path in stream) {
+                    signal?.throwIfCanceled()
+                    val name = path.fileName.toString()
+                    // Skip metadata and URI construction for unrelated files during a full scan.
+                    if (!matches(name) && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) continue
+                    val child = child(folder, name) ?: continue
+                    val directory = child.isDirectory
+                    if (!directory && !child.isFile) continue
+                    val format = if (directory) null else Document.formatFor(name, null) ?: continue
+                    visit(LibraryEntry(
+                        uri.buildUpon().appendPath(name).build(), name, directory,
+                        if (directory) null else child.length(), child.lastModified().takeIf { it > 0 }, format
+                    ))
+                }
+            }
         }
 
         fun coverImages(uri: Uri, signal: CancellationSignal): List<LibraryEntry> {

@@ -7,6 +7,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -19,6 +20,7 @@ import android.view.View.GONE
 import android.view.View.VISIBLE
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import org.json.JSONArray
@@ -35,12 +37,16 @@ open class BrowserActivity : LumiActivity() {
     private val linked by lazy { !isLauncher && intent.getBooleanExtra(EXTRA_LINKED, false) }
     private var access: Boolean? = null
     private var restoredPath: String? = null
+    private var restoredQuery: String? = null
     private val library by lazy { Library(applicationContext) }
     private val files by lazy { BrowserAdapter(this, library) }
     private val path = mutableListOf<LibraryEntry>()
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var job: Future<*>? = null
+    private var searchSignal: CancellationSignal? = null
+    private var results: SearchResults? = null
+    private var beforeSearch = 0
     private var generation = 0
     private var entries = emptyList<LibraryEntry>()
     private var grid = false
@@ -56,6 +62,7 @@ open class BrowserActivity : LumiActivity() {
     private lateinit var toolbar: LinearLayout
     private lateinit var upButton: ImageButton
     private lateinit var crumbs: HorizontalScrollView
+    private lateinit var searchStatus: TextView
     private lateinit var options: LinearLayout
     private lateinit var layoutButton: ImageButton
     private lateinit var searchButton: ImageButton
@@ -67,6 +74,7 @@ open class BrowserActivity : LumiActivity() {
         super.onCreate(state)
         grid = settings.getBoolean("browserGrid", false)
         newest = settings.getBoolean("browserNewest", false)
+        restoredQuery = state?.getString("searchQuery")
         val root = column()
         toolbar = row()
         upButton = icon(R.drawable.back, getString(R.string.back), ::back)
@@ -95,15 +103,23 @@ open class BrowserActivity : LumiActivity() {
             setPadding(dp(16), dp(4), dp(4), dp(4))
         }
         search = EditText(this).apply {
-            hint = getString(R.string.search_hint)
+            hint = getString(if (linked) R.string.search_linked_hint else R.string.search_hint)
             setTextColor(getColor(R.color.ink))
             setHintTextColor(getColor(R.color.muted))
             inputType = InputType.TYPE_CLASS_TEXT
             isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { _, action, _ ->
+                if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+                getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
+                true
+            }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) { if (ready) showEntries() }
+                override fun afterTextChanged(s: Editable?) {
+                    if (ready) startSearch(s.toString().trim())
+                }
             })
         }
         searchBar.expand(search)
@@ -117,6 +133,13 @@ open class BrowserActivity : LumiActivity() {
         if (isLauncher) options.addView(upButton)
         crumbs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         options.expand(crumbs)
+        searchStatus = label("", 14).apply {
+            visibility = GONE
+            setPaddingRelative(dp(8), 0, dp(4), 0)
+            setTextColor(getColor(R.color.muted))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        options.expand(searchStatus)
         sortButton = label("", 14, true).apply {
             gravity = Gravity.CENTER
             minimumHeight = dp(48)
@@ -125,11 +148,14 @@ open class BrowserActivity : LumiActivity() {
             pressable {
                 newest = !newest
                 settings.edit().putBoolean("browserNewest", newest).apply()
-                showEntries()
+                val hits = results
+                if (hits == null) showEntries() else startSearch(search.text.toString().trim(), resort = hits)
             }
         }
         options.addView(sortButton)
-        options.addView(icon(R.drawable.refresh, getString(R.string.refresh)) { reload() })
+        options.addView(icon(R.drawable.refresh, getString(R.string.refresh)) {
+            if (results != null) startSearch(search.text.toString().trim()) else reload()
+        })
         if (isLauncher) options.addView(connectButton)
         root.full(options)
         listing = GridView(this).apply {
@@ -139,19 +165,24 @@ open class BrowserActivity : LumiActivity() {
             selector = ColorDrawable(if (dark) 0x3383b6ff else 0x190066ff)
             setOnItemClickListener { _, _, position, _ ->
                 val entry = files.getItem(position)
+                val parent = results?.parents?.get(entry.uri)
                 if (entry.isFolder) {
+                    if (parent != null) {
+                        path.clear()
+                        path.addAll(parent)
+                    }
                     path.add(entry)
                     reload()
                 } else {
                     val open = Intent(this@BrowserActivity, ReaderActivity::class.java).setData(entry.uri)
                     if (entry.format in imageExtensions) {
-                        open.putExtra(IMAGE_FOLDER, path.lastOrNull()?.uri?.toString())
+                        open.putExtra(IMAGE_FOLDER, (parent ?: path).lastOrNull()?.uri?.toString())
                     }
                     startActivity(open)
                 }
             }
             setOnItemLongClickListener { _, _, position, _ ->
-                if (!linked || path.isNotEmpty()) return@setOnItemLongClickListener false
+                if (!linked || path.isNotEmpty() || results != null) return@setOnItemLongClickListener false
                 confirmDisconnect(files.getItem(position))
                 true
             }
@@ -201,6 +232,7 @@ open class BrowserActivity : LumiActivity() {
         access = granted
         if (!granted) {
             cancelLoad()
+            restoredQuery = null
             ready = false
             searching(false)
             path.clear()
@@ -264,6 +296,7 @@ open class BrowserActivity : LumiActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         if (!linked) outState.putString("storagePath", encodedPath())
+        if (searchBar.visibility == VISIBLE) outState.putString("searchQuery", search.text.toString())
         super.onSaveInstanceState(outState)
     }
 
@@ -300,7 +333,7 @@ open class BrowserActivity : LumiActivity() {
     }
 
     private fun updatePath() {
-        if (isLauncher) upButton.visibility = if (path.size > 1) VISIBLE else GONE
+        showPathControls(true)
         val trail = row()
         val names = (if (linked) listOf(getString(R.string.locations)) else emptyList()) + path.map { it.name }
         names.forEachIndexed { depth, name ->
@@ -329,35 +362,97 @@ open class BrowserActivity : LumiActivity() {
         reload()
     }
 
-    private fun showEntries(initial: Int = 0) {
-        val roots = path.isEmpty()
+    private fun showPathControls(show: Boolean) {
+        if (isLauncher) upButton.visibility = if (show && path.size > 1) VISIBLE else GONE
+        crumbs.visibility = if (show) VISIBLE else GONE
+        searchStatus.visibility = if (show) GONE else VISIBLE
+    }
+
+    private fun startSearch(query: String, resort: SearchResults? = null) {
+        cancelLoad()
+        if (query.isEmpty()) {
+            showEntries(beforeSearch)
+            return
+        }
+        val token = generation
+        val signal = CancellationSignal()
+        searchSignal = signal
+        val byDate = newest
+        showEntries(matches = resort ?: SearchResults(emptyList(), emptyMap(), false), running = true)
+        fun display(hits: SearchResults, running: Boolean) {
+            main.post {
+                if (generation != token || isDestroyed || isFinishing) return@post
+                if (!linked && !hasStorageAccess()) {
+                    checkStorage()
+                    return@post
+                }
+                showEntries(matches = hits, running = running)
+            }
+        }
+        main.postDelayed({
+            job = worker.submit {
+                val hits = try {
+                    if (resort != null) {
+                        resort.copy(entries = sortedEntries(resort.entries, byDate, signal))
+                    } else {
+                        searchStorage(applicationContext, linked, query, byDate, signal) { display(it, true) }
+                    }
+                } catch (_: Exception) {
+                    if (signal.isCanceled) return@submit
+                    SearchResults(emptyList(), emptyMap(), true)
+                }
+                if (!signal.isCanceled) display(hits, false)
+            }
+        }, if (resort == null) 250L else 0L)
+    }
+
+    private fun showEntries(initial: Int = 0, matches: SearchResults? = null, running: Boolean = false) {
+        results = matches
+        val roots = matches == null && path.isEmpty()
         val empty = roots && entries.isEmpty()
-        val query = search.text.toString().trim()
-        val matching = if (query.isEmpty()) entries else entries.filter { it.name.contains(query, ignoreCase = true) }
-        val shown = if (newest && !roots) sortedEntries(matching, true) else matching
+        val shown = matches?.entries ?: if (newest && !roots) sortedEntries(entries, true) else entries
+        val asGrid = grid && matches == null
+
+        showPathControls(matches == null)
+        if (matches != null) {
+            val scope = getString(if (linked) R.string.locations else R.string.search_scope)
+            searchStatus.text = when {
+                running -> getString(R.string.search_running, scope)
+                matches.incomplete -> getString(R.string.search_incomplete, shown.size)
+                else -> getString(R.string.search_count, scope, shown.size)
+            }
+        }
 
         options.visibility = if (empty) GONE else VISIBLE
-        connectButton.visibility = if (empty) GONE else VISIBLE
-        searchButton.visibility = if (entries.isEmpty()) GONE else VISIBLE
-        layoutButton.visibility = searchButton.visibility
+        connectButton.visibility = if (empty || matches != null) GONE else VISIBLE
+        searchButton.visibility = if (empty) GONE else VISIBLE
+        layoutButton.visibility = if (entries.isEmpty()) GONE else VISIBLE
         layoutButton.setImageResource(if (grid) R.drawable.list else R.drawable.grid)
         layoutButton.contentDescription = getString(if (grid) R.string.list_view else R.string.grid_view)
         hint.visibility = if (roots && shown.isNotEmpty()) VISIBLE else GONE
-        sortButton.visibility = if (roots || entries.isEmpty()) GONE else VISIBLE
+        sortButton.visibility = if (roots || shown.isEmpty() || running) GONE else VISIBLE
         val nameSort = getString(R.string.name_sort)
         val dateSort = getString(R.string.date_sort)
         sortButton.text = if (newest) dateSort else nameSort
         sortButton.contentDescription = getString(R.string.sort_action, sortButton.text, if (newest) nameSort else dateSort)
 
         listing.columnWidth = dp(100)
-        listing.numColumns = if (grid) GridView.AUTO_FIT else 1
-        files.submit(shown, grid, roots)
+        listing.numColumns = if (asGrid) GridView.AUTO_FIT else 1
+        files.submit(shown, asGrid, roots, matches?.parents.orEmpty())
         listing.setSelection(initial.coerceAtLeast(0))
         listing.visibility = if (shown.isEmpty()) GONE else VISIBLE
-        info.visibility = if (shown.isEmpty()) VISIBLE else GONE
+        info.visibility = if (shown.isEmpty() && !running) VISIBLE else GONE
         when {
             empty -> message(R.string.connect_prompt, R.string.connect_detail, R.string.connect, ::connect)
-            shown.isEmpty() -> message(if (query.isBlank()) R.string.empty_directory else R.string.empty_search)
+            shown.isEmpty() && !running -> message(if (matches == null) R.string.empty_directory else R.string.empty_search)
+        }
+        restoredQuery?.let {
+            restoredQuery = null
+            if (!empty) {
+                searching(true)
+                search.setText(it)
+                search.setSelection(it.length)
+            }
         }
     }
 
@@ -396,10 +491,14 @@ open class BrowserActivity : LumiActivity() {
         toolbar.visibility = if (enabled) GONE else VISIBLE
         searchBar.visibility = if (enabled) VISIBLE else GONE
         if (enabled) {
-            search.requestFocus()
-            input.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT)
+            beforeSearch = listing.firstVisiblePosition
+            if (search.isShown) {
+                search.requestFocus()
+                input.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT)
+            }
         } else {
             input.hideSoftInputFromWindow(search.windowToken, 0)
+            results = null
             search.text.clear()
         }
     }
@@ -440,6 +539,8 @@ open class BrowserActivity : LumiActivity() {
 
     private fun cancelLoad() {
         generation++
+        searchSignal?.cancel()
+        searchSignal = null
         job?.cancel(true)
         main.removeCallbacksAndMessages(null)
     }

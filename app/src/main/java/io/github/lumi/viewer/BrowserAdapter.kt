@@ -3,6 +3,7 @@ package io.github.lumi.viewer
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
@@ -33,6 +34,7 @@ private val LibraryEntry.hasCover get() = isFolder || format == "zip"
 
 internal class BrowserAdapter(private val context: Context, private val library: Library) : BaseAdapter() {
     private var entries = emptyList<LibraryEntry>()
+    private var parents = emptyMap<Uri, List<LibraryEntry>>()
     private var grid = false
     private var roots = false
     private val dateFormat = DateFormat.getDateFormat(context)
@@ -48,9 +50,13 @@ internal class BrowserAdapter(private val context: Context, private val library:
             maxOf(4096, value.bitmap?.allocationByteCount ?: 0)
     }
 
-    fun submit(entries: List<LibraryEntry>, grid: Boolean, roots: Boolean) {
+    fun submit(
+        entries: List<LibraryEntry>, grid: Boolean, roots: Boolean,
+        parents: Map<Uri, List<LibraryEntry>> = emptyMap()
+    ) {
         cancelPreviews()
         this.entries = entries
+        this.parents = parents
         this.grid = grid
         this.roots = roots
         notifyDataSetChanged()
@@ -72,7 +78,13 @@ internal class BrowserAdapter(private val context: Context, private val library:
             val first = position - position % columns
             cell.detail.visibility = if (entries[first].isFolder) View.INVISIBLE else View.GONE
         } else {
-            cell.detail.text = describe(entry)
+            val path = parents[entry.uri]
+            cell.detail.ellipsize = if (path == null) TextUtils.TruncateAt.END else TextUtils.TruncateAt.MIDDLE
+            cell.detail.text = when {
+                path == null -> describe(entry)
+                path.isEmpty() -> context.getString(R.string.locations)
+                else -> path.joinToString(" / ") { it.name }
+            }
             cell.detail.visibility = View.VISIBLE
         }
         if (pending[cell]?.entry == entry) return cell
@@ -100,7 +112,7 @@ internal class BrowserAdapter(private val context: Context, private val library:
     }
 
     private fun describe(entry: LibraryEntry): String {
-        if (roots) return "연결한 폴더"
+        if (roots) return context.getString(R.string.locations)
         val date = entry.modified?.takeIf { it > 0 }?.let { dateFormat.format(Date(it)) }
         if (entry.isFolder) return date ?: "폴더"
         val type = entry.format?.uppercase() ?: "파일"

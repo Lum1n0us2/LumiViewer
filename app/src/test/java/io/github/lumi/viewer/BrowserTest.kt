@@ -95,6 +95,147 @@ class BrowserTest {
         }
     }
 
+    private fun BrowserActivity.searchFor(query: String) {
+        assertTrue(views().any { it.isShown && it.contentDescription == "검색" })
+        assertTrue(tap("검색"))
+        views().filterIsInstance<EditText>().single { it.isShown }.setText(query)
+        shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS)
+    }
+
+    private fun BrowserActivity.awaitLabel(text: String) {
+        repeat(200) {
+            shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
+            if (views().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == text }) return
+            Thread.sleep(10)
+        }
+        fail("Expected a visible label: $text")
+    }
+
+    @Test fun searchFromEmptyFolderKeepsSameNamedFilesAndClosingRestoresTheFolder() {
+        mountPrimary()
+        storage.newFolder("Empty")
+        storage.newFolder("Shelf", "1").resolve("봄.txt").writeText("다른 책")
+        storage.newFile("봄.mp4")
+        setAccess(true)
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val home = controller.get()
+            home.awaitEntries("Empty", "Shelf", "소설", "첫 장.txt").open("Empty")
+            home.awaitLabel(home.getString(R.string.empty_directory))
+            home.searchFor("봄")
+            val hits = home.awaitEntries("봄.txt", "봄.txt")
+            val paths = List(hits.count) { (hits.getItemAtPosition(it) as LibraryEntry).uri.path }
+            assertEquals(setOf("/소설/봄.txt", "/Shelf/1/봄.txt"), paths.toSet())
+            home.awaitLabel("내부 저장소 / 소설")
+            home.awaitLabel("내부 저장소 / Shelf / 1")
+            assertTrue(home.tap("검색 닫기"))
+            home.awaitLabel(home.getString(R.string.empty_directory))
+            assertFalse(home.awaitEntries().isShown)
+            assertTrue(home.tab("Empty").isShown)
+            assertFalse(home.views().any { it is EditText && it.isShown })
+        }
+    }
+
+    @Test fun sortedImageSearchOpensTheResultWithItsOwnSiblingFolder() {
+        mountPrimary()
+        val older = storage.newFile("cover1.png")
+        val newer = storage.newFolder("Shelf", "Vol 2").resolve("cover2.png")
+        assertTrue(newer.createNewFile())
+        assertTrue(older.setLastModified(1_600_000_000_000L))
+        assertTrue(newer.setLastModified(1_700_000_000_000L))
+        setAccess(true)
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val browser = controller.get()
+            browser.awaitEntries("소설", "첫 장.txt", "Shelf", "cover1.png").open("소설")
+            browser.awaitEntries("봄.txt")
+            browser.searchFor("COVER")
+            val hits = browser.awaitEntries("cover1.png", "cover2.png")
+            assertEquals(listOf("cover1.png", "cover2.png"), hits.names())
+            browser.awaitLabel("이름순")
+            assertTrue(browser.tab("이름순").performClick())
+            browser.awaitLabel("최신순")
+            assertEquals(listOf("cover2.png", "cover1.png"), hits.names())
+            hits.open("cover2.png")
+            val intent = shadowOf(browser).nextStartedActivity
+            assertEquals(ReaderActivity::class.java.name, intent.component?.className)
+            assertEquals(Uri.parse("lumi://primary/Shelf/Vol%202/cover2.png"), intent.data)
+            assertEquals("lumi://primary/Shelf/Vol%202", intent.getStringExtra(IMAGE_FOLDER))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun latestSearchSurvivesRefreshAndRotationThenBackRestoresGrid() {
+        mountPrimary()
+        setAccess(true)
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val home = controller.get()
+            home.awaitEntries("소설", "첫 장.txt")
+            home.tap("격자로 보기")
+            home.searchFor("봄")
+            val field = home.views().filterIsInstance<EditText>().single()
+            field.setText("첫")
+            field.setText("없는 이름")
+            home.awaitLabel(home.getString(R.string.empty_search))
+            field.setText("  소설/봄  ")
+            home.awaitLabel("내부 저장소 / 소설")
+            assertEquals(1, home.awaitEntries("봄.txt").numColumns)
+            storage.root.resolve("소설/봄2.txt").writeText("두 번째")
+            home.tap("새로고침")
+            home.awaitEntries("봄.txt", "봄2.txt")
+            controller.recreate()
+            val restored = controller.get()
+            restored.awaitEntries("봄.txt", "봄2.txt")
+            restored.awaitLabel("  소설/봄  ")
+            restored.onBackPressed()
+            val grid = restored.awaitEntries("소설", "첫 장.txt")
+            shadowOf(Looper.getMainLooper()).idleFor(64, TimeUnit.MILLISECONDS)
+            assertTrue(grid.numColumns > 1)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun linkedSearchFromRootOpensTheCorrectTreeAndDoesNotOfferDisconnection() {
+        connect()
+        linkedBrowser().use {
+            val browser = it.get()
+            browser.awaitEntries("내 책")
+            browser.searchFor("소설")
+            val hits = browser.awaitEntries("소설")
+            browser.awaitLabel("내 책")
+            assertFalse(hits.onItemLongClickListener.onItemLongClick(hits, hits.getChildAt(0), 0, 0))
+            hits.open("소설")
+            browser.awaitEntries("봄.txt")
+            browser.onBackPressed()
+            browser.awaitEntries("소설", "목차.pdf")
+            browser.onBackPressed()
+            browser.awaitEntries("내 책")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun openingFolderSearchResultRebuildsTheActualParentChain() {
+        mountPrimary()
+        val volume = storage.newFolder("Shelf", "Series", "Volume")
+        volume.resolve("page.txt").writeText("본문")
+        volume.parentFile!!.resolve("index.txt").writeText("목차")
+        setAccess(true)
+        Robolectric.buildActivity(BrowserActivity::class.java).setup().use { controller ->
+            val browser = controller.get()
+            browser.awaitEntries("소설", "첫 장.txt", "Shelf").open("소설")
+            browser.awaitEntries("봄.txt")
+            browser.searchFor("Volume")
+            browser.awaitEntries("Volume").open("Volume")
+            browser.awaitEntries("page.txt")
+            assertFalse(browser.views().any { it is EditText && it.isShown })
+            browser.onBackPressed()
+            browser.awaitEntries("Volume", "index.txt")
+            browser.onBackPressed()
+            browser.awaitEntries("Series")
+            browser.onBackPressed()
+            browser.awaitEntries("소설", "첫 장.txt", "Shelf")
+            assertFalse(browser.isFinishing)
+        }
+    }
+
     @Test fun mainStartsInFoldersAndKeepsSubfolderSearchAcrossTabChanges() {
         mountPrimary()
         storage.root.resolve("소설/여름.txt").writeText("여름")

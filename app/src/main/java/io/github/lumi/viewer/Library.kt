@@ -17,8 +17,9 @@ internal data class LibraryEntry(
     val format: String? = null
 )
 
-internal fun sortedEntries(entries: List<LibraryEntry>, newest: Boolean): List<LibraryEntry> =
+internal fun sortedEntries(entries: List<LibraryEntry>, newest: Boolean, signal: CancellationSignal? = null): List<LibraryEntry> =
     entries.sortedWith { a, b ->
+        signal?.throwIfCanceled()
         val folders = b.isFolder.compareTo(a.isFolder)
         val date = if (newest) compareValues(b.modified, a.modified) else 0
         when {
@@ -79,7 +80,7 @@ internal class Library(private val context: Context) {
         return candidates.images
     }
 
-    private inline fun forEachChild(
+    internal inline fun forEachChild(
         folder: Uri,
         signal: CancellationSignal? = null,
         accept: (String, String?, Boolean) -> Boolean = { _, _, _ -> true },
